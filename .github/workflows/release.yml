@@ -39,3 +39,16 @@ jobs:
         run: |
           title=$(python tools/release_notes.py "$GITHUB_REF_NAME" --out notes.md)
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$title" --notes-file notes.md
+
+  # Asks jaivalsaija.com to draft the release post: its release-post workflow opens a draft PR there. The token is
+  # a fine-grained PAT with Contents: write on Jaival/jaivalsaija. A failure here doesn't touch the release.
+  blog:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start the blog post draft
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+        run: |
+          gh api repos/Jaival/jaivalsaija/dispatches -f event_type=jobhunt-agent-release \
+            -f "client_payload[tag]=$GITHUB_REF_NAME"

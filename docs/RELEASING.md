@@ -83,6 +83,9 @@ effect, not the function.
    locally), reruns the tests, and creates the GitHub Release "vX.Y.Z: <title>" with that section as its notes.
    If it fails, read the "check" job's message, delete the tag (`git push origin :vX.Y.Z`, `git tag -d vX.Y.Z`),
    fix main through a release PR, and tag again. Don't create the Release by hand first: the workflow then fails.
+   After the Release, its `blog` job asks the website repo (Jaival/jaivalsaija) to draft the release post and the
+   setup guide update as a draft PR there. Review and merge that PR; if the job failed, run "Release post" by hand
+   in that repo's Actions tab with the tag.
 8. PR `main` → `next` to bring the CHANGELOG section back, and in it set `VERSION` to the next `-dev` version
    (e.g. `0.4.0-dev`), so `next` never claims a release number.
 9. Update the maintainer's own workspace with "update the engine" and watch the next daily run.
