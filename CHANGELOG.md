@@ -12,6 +12,13 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-04: upgrade guide
+
+### Added
+- An upgrade guide for v1.1.0 to v2.0.0 ([docs/upgrading/v2.0.0.md](docs/upgrading/v2.0.0.md)): what "update
+  the engine" installs, the steps to do yourself (the Portal answers section, the scheduled task text), the build
+  checks that can fail now, and what changes in the daily run. Docs only: no tool, prompt or document changes.
+
 ## [2.0.0] - 2026-11-24: keywords & leaner runs
 
 ### Added
@@ -520,7 +527,8 @@ Config version 1.
 
 - IT job titles only (search_jobs.py), one fixed two-column table CV, Word on Windows for PDFs.
 
-[Unreleased]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.0...next
+[Unreleased]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.1...next
+[2.0.1]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Jaival/jobhunt-agent/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/Jaival/jobhunt-agent/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Jaival/jobhunt-agent/compare/v0.5.0...v1.0.0
