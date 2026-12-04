@@ -12,6 +12,12 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 
 ## [Unreleased]
 
+### Behaviour changes
+- The daily run no longer ends early to report progress or ask a question: ROUTINE.md tells it that nobody reads
+  its messages until it ends and that a message with no tool call ends the run. Before the final summary it checks
+  that every step is done or skipped by its own rule and that no tailor subagent is still running. An action that
+  RULES.md says needs your yes is skipped and listed under "Your actions", as before.
+
 ## [2.0.0] - 2026-11-24: keywords & leaner runs
 
 ### Added
