@@ -13,6 +13,11 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 ## [Unreleased]
 
 ### Behaviour changes
+- Indeed short links (`to.indeed.com`) from the readers are no longer refused: `extract.py save` resolves each
+  one with a single HEAD request to Indeed (only the redirect's job key is used, no page is read) and adds the
+  job. A lead without a usable link (a job alert that gives none, or a short link that doesn't resolve) prints
+  `SKIPPED lead` instead of `FAILED`: the reply is no longer set aside and the reader task is not sent again.
+  The brief's Sources line counts these leads. With `JOBHUNT_OFFLINE=1` no request is made.
 - The daily run no longer ends early to report progress or ask a question: ROUTINE.md tells it that nobody reads
   its messages until it ends and that a message with no tool call ends the run. Before the final summary it checks
   that every step is done or skipped by its own rule and that no tailor subagent is still running. An action that
