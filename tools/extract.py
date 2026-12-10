@@ -39,11 +39,14 @@ Usage (from the workspace folder):
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -184,6 +187,34 @@ def url_problems(url, where="url"):
     if urlparse(url).hostname == "to.indeed.com":
         return [f"{where}: an Indeed short link; use https://de.indeed.com/viewjob?jk=<jk>"]
     return []
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # the redirect comes back as an HTTPError that carries the Location header
+
+
+def short_link_location(url):
+    """The Location header of one HEAD request with redirects off; None on any error. Never reads a body."""
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=10) as r:
+            return r.headers.get("Location")
+    except urllib.error.HTTPError as e:
+        return e.headers.get("Location")
+    except (OSError, ValueError):  # network error, timeout, a URL http.client refuses
+        return None
+
+
+def resolve_short_link(url):
+    """https://de.indeed.com/viewjob?jk=<jk> for a to.indeed.com short link, or None. The Indeed connector gives
+    only short links; their first redirect names the jk for most jobs (8 of 10 in a test on 2026-12-10). The jk must
+    be 16 hex digits, so nothing else from the response reaches the run. JOBHUNT_OFFLINE=1: no request, None."""
+    if os.environ.get("JOBHUNT_OFFLINE") or urlparse(url).hostname != "to.indeed.com":
+        return None
+    query = parse_qs(urlparse(short_link_location(url) or "").query)
+    jk = (query.get("jk") or query.get("vjk") or [""])[0]
+    return f"https://de.indeed.com/viewjob?jk={jk}" if re.fullmatch(r"[0-9a-f]{16}", jk) else None
 
 
 def problems(data):
@@ -596,6 +627,15 @@ def save_reply(path):
         else:
             print(store(ext, cands))
     for lead in data.get("leads") or []:
+        url = lead.get("url") if isinstance(lead, dict) else None
+        short = isinstance(url, str) and url.startswith("https://to.indeed.com/")
+        if short:
+            lead = {**lead, "url": resolve_short_link(url) or ""}
+        # no usable link (the alert gave none, or the short link didn't resolve): skipped, not a failed reply, so
+        # the routine doesn't resend the task; checked like any lead first, as its title and company are printed
+        if isinstance(lead, dict) and lead.get("url") == "" and not lead_problems({**lead, "url": "https://x.invalid/"}):
+            print(f"SKIPPED lead: {'short link unresolved' if short else 'no link'} | {lead['title']} | {lead['company']}")
+            continue
         found = lead_problems(lead)
         if found:
             bad += 1

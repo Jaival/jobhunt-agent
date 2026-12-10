@@ -54,7 +54,9 @@ A list of tasks, one per line:
   ad): put the job under `unreadable` with the reason exactly `gone`. The routine counts it as closed.
 - `closed` is true only when the ad or page says so (expired, filled, "no longer available"), with the words in
   `closed_evidence`.
-- Indeed URLs: always `https://de.indeed.com/viewjob?jk=<jk>`, never the to.indeed.com short links.
+- Indeed URLs: `https://de.indeed.com/viewjob?jk=<jk>` when you know the jk; otherwise copy the link the
+  connector gives, a `to.indeed.com` short link included (`extract.py save` resolves it). A lead without any
+  link gets `url` ""; never make one up.
 - Call `browser_close` when you are done with the browser.
 - You have no mail tools: mail goes to the mail reader. Never try a Gmail tool.
 
