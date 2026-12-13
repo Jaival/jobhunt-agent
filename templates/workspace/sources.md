@@ -22,8 +22,8 @@ The order within each row overrides this default.
 |----|----------|-----------|-------|--------|
 | yes | Arbeitnow | API | https://www.arbeitnow.com/api/job-board-api | |
 | yes | Bundesagentur fuer Arbeit | API | rest.arbeitsagentur.de: search via /pc/v6/jobs (v4 search returns 403), details via /pc/v4/jobdetails/<base64 refnr>; header X-API-Key: jobboerse-jobsuche; params was, wo, umkreis, veroeffentlichtseit (filter is loose, so also filter on datumErsteVeroeffentlichung). v6 result list key is `ergebnisliste`, fields stellenangebotsTitel/firma/referenznummer | |
-| yes | StepStone | FETCH > ALERTS | https://www.stepstone.de/jobs/<term-with-dashes>?ag=age_7&di=IT (add &fdl=en for English ads). Job links contain /stellenangebote-- | |
-| yes | StepStone (student) | FETCH | https://www.stepstone.de/jobs/werkstudent-<term>?ag=age_7&di=IT, same page structure as the StepStone row. Local: /jobs/werkstudent-it/in-<city>?radius=75&ag=age_7 | |
+| yes | StepStone | FETCH > ALERTS | https://www.stepstone.de/jobs/<term-with-dashes>, without a ?... part (robots.txt disallows it), so check each ad's date. Job links contain /stellenangebote-- | |
+| yes | StepStone (student) | FETCH | https://www.stepstone.de/jobs/werkstudent-<term>, same page structure and rules as the StepStone row. Local: /jobs/werkstudent-it/in-<city> | |
 | yes | XING | ALERTS > SEARCH | Single job pages from alert emails only, or web search `site:xing.com/jobs`. Never crawl its search pages or log in | |
 | yes | LinkedIn | ALERTS > SEARCH | Single job pages from alert emails only, or web search `site:linkedin.com/jobs/view`. Never crawl its search pages or log in | |
 | yes | Indeed | Connector | Use the Indeed connector (search_jobs + get_job_details). Scraping returns 403. Never store or show the to.indeed.com short links (they expire): resolve each one with `curl -s -o /dev/null -w "%{redirect_url}"`, take the `jk` parameter and write https://de.indeed.com/viewjob?jk=<jk> | |

@@ -28,6 +28,8 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 - The brief's Sources line says whether the run had the obscura browser or WebFetch only.
 - LinkedIn and XING in the sources.md template: single job pages from alert emails, no search crawling. Your own
   sources.md is not changed.
+- StepStone in the sources.md template: search pages without a ?... part, which its robots.txt disallows. The
+  search is no longer narrowed to the last 7 days, IT or English ads by the URL.
 - EnglishJobs.de is off in the sources.md template: its job pages mostly can't be read (bot checks, empty pages).
 
 ### Added
