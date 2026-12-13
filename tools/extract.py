@@ -437,6 +437,7 @@ def store(extract, cands):
     path = ads_dir() / f"{file_stem(extract['id'])}.json"
     atomic.write_text(path, json.dumps(extract, ensure_ascii=False, indent=1) + "\n")
     job = next((j for j in cands["jobs"] if j["id"] == extract["id"]), None)
+    again = ""
     if job:
         job["extract"] = path.relative_to(ads_dir().parent.parent).as_posix()
         job.pop("read_error", None)
@@ -444,10 +445,19 @@ def store(extract, cands):
             import ledger
             job.update({k: extract[k] for k in ("title", "company", "location", "role_type")})
             job["key"] = ledger.make_key(job["company"], job["title"])
+        elif job.get("web") and not job["company"] and extract["company"]:
+            # a board lists no company, so the ledger can only be asked about the job now
+            import ledger
+            job.update(company=extract["company"], location=extract["location"],
+                       key=ledger.make_key(extract["company"], job["title"]))
+            hit = ledger.Index(ledger.load()).find(job["company"], job["title"], job["url"], job["id"])
+            if hit:
+                job.update(seen=True, seen_as=f"{hit['first_seen']} {hit['verdict']} {hit['score']}".strip())
+                again = f", already seen ({job['seen_as']})"
     inj = len(extract["injection_text"])
     return (f"OK      {extract['id']}: {extract['role_type']}, German {extract['german_required']}, "
             f"{'CLOSED' if extract['closed'] else 'open'}, {len(extract['requirements'])} requirements"
-            + (f", {inj} injection attempt(s)" if inj else "") + ("" if job else " (not in candidates.json)"))
+            + (f", {inj} injection attempt(s)" if inj else "") + again + ("" if job else " (not in candidates.json)"))
 
 
 def add_lead(lead, cands):

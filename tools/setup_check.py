@@ -199,6 +199,15 @@ def checks():
                 add("config.yaml", "profile is valid", True)
             except Exception as e:  # bad role type or a broken regex fragment
                 add("config.yaml", "profile is valid", False, str(e))
+        search = cfg.get("search") if isinstance(cfg.get("search"), dict) else {}
+        if search.get("web") or search.get("web_careers"):
+            sys.path.insert(0, str(ENGINE / "tools"))
+            from scope import obscura_path
+            try:
+                obscura_path(search)
+                add("config.yaml", "obscura browser (search.web)", True)
+            except ValueError as e:
+                add("config.yaml", "obscura browser (search.web)", False, str(e), warn=True)
         student = isinstance(prof, dict) and {"Werkstudent", "HiWi", "Internship"} & set(prof.get("role_types") or [])
         uni = cfg.get("university")
         listed = [uni] if isinstance(uni, str) else uni or []

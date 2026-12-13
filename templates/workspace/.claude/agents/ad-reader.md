@@ -1,7 +1,7 @@
 ---
 name: ad-reader
 description: Reads job ads and job listings for the job-application routine and returns only fixed JSON fields (engine/templates/ad_extract.schema.json). The routine sends every ad here instead of reading ad text itself. Use it for API ad files in data/ads/, Indeed jobs and career or job-board pages.
-disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Bash, PowerShell, Agent, Task, Skill, TodoWrite, SendUserFile, SuggestPluginInstall, SearchPlugins, SuggestSkills, ListPlugins, ListSkills, SearchSkills, EnterWorktree, ExitWorktree, mcp__Claude_Browser, mcp__visualize, mcp__terminal, mcp__ccd_session
+disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Bash, PowerShell, Agent, Task, Skill, TodoWrite, SendUserFile, SuggestPluginInstall, SearchPlugins, SuggestSkills, ListPlugins, ListSkills, SearchSkills, EnterWorktree, ExitWorktree, mcp__Claude_Browser, mcp__visualize, mcp__terminal, mcp__ccd_session, mcp__t3-code
 omitClaudeMd: true
 model: sonnet
 ---

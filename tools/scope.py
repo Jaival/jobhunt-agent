@@ -17,6 +17,8 @@ templates/workspace/config.yaml for the keys:
     score_bonus            skills that add points when scoring (read by Claude, not by this module)
 """
 import re
+import shutil
+from pathlib import Path
 
 ROLE_TYPES = [
     ("Thesis", re.compile(r"masterarbeit|abschlussarbeit|thesis|bachelorarbeit", re.I)),
@@ -77,6 +79,18 @@ class Scope:
         if self.junior_exclude and self.junior_exclude.search(title):
             return False
         return not self.junior_include or bool(self.junior_include.search(title))
+
+
+def obscura_path(search):
+    """The obscura browser program: search.obscura in config.yaml (a full path to obscura or obscura.exe), else
+    `obscura` on PATH. ValueError when neither is there; only a program of that name is ever started."""
+    path = (search or {}).get("obscura") or shutil.which("obscura")
+    if not path:
+        raise ValueError("obscura not found: set search.obscura in config.yaml to its full path")
+    p = Path(str(path))
+    if not p.is_absolute() or p.stem.lower() != "obscura" or not p.is_file():
+        raise ValueError(f"search.obscura in config.yaml must be the full path to the obscura program, not {path}")
+    return str(p)
 
 
 def search_areas(search):

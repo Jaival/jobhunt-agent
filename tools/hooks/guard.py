@@ -20,8 +20,9 @@ What it blocks (docs/spike-scheduled-tasks.md, "Browser and network policy"):
 - `git push` and `git remote add / set-url / rename` from Bash or PowerShell: the workspace history is never pushed;
 - a URL with a backslash before its path (`https://a.example\\@b.example/`: two programs may read two hosts);
 - a WebSearch query that holds the candidate's name, email or phone number;
-- a reader using the other reader's tools: the ad reader any Gmail tool; the mail reader WebFetch, WebSearch or
-  any MCP tool other than Gmail.
+- a reader using a tool it doesn't need: the ad reader anything but reading files, web search / fetch, the Indeed
+  job tools and obscura's read-only browser tools (so no mail, and no tool of an MCP server added later); the mail
+  reader WebFetch, WebSearch or any MCP tool other than Gmail.
 
 Every call it sees refreshes data/guard.json (the heartbeat, with the session's transcript path); blocks are
 appended to data/guard.log. `python engine/tools/hooks/guard.py --status` prints whether the guard is active in
@@ -119,7 +120,7 @@ VAR_USE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$(?:env:)?([A-Za-z_]\w*)")
 WRITE_CODE = re.compile(r"open\([^)]*,\s*['\"][^'\"]*[wax+]|write_text|write_bytes|\.unlink|rmtree|os\.remove|"
                         r"os\.rename|os\.replace|shutil\.(copy|move)|\.save\(|WriteAllText|\.touch\(")
 ENCODED = re.compile(r"^(?:[0-9a-f]{64,}|[A-Za-z0-9+/_=-]{64,})$")
-SLUG = re.compile(r"[A-Za-z0-9]{1,30}(?:[-_]+[A-Za-z0-9]{1,30})+")   # words and ids joined by hyphens
+SLUG = re.compile(r"[A-Za-z0-9]{1,40}(?:[-_]+[A-Za-z0-9]{1,40})+")   # words and ids joined by hyphens (German: long)
 UUID = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", re.I)
 LABELED = re.compile(r"(?im)^[-*\s]*(?:address|adresse|anschrift|born|birth\w*|date of birth|dob|geboren\w*|"
                      r"geburt\w*)\s*[:=]\s*(.+)$")
@@ -680,6 +681,9 @@ def check_network(cmd, pii, hosts):
         raise Block("the command would send the candidate's name, email or phone number over the network")
 
 
+# What the ad reader may call. An allowlist, not a deny list: the servers a session has differ per computer.
+AD_READER_TOOLS = re.compile(r"Read|Glob|Grep|ToolSearch|WebSearch|WebFetch|mcp__.+__(search_jobs|get_job_details)|"
+                             r"mcp__obscura__browser_(navigate|markdown|evaluate|links|close)")
 TAILOR_READ_ONLY = ("skills.md", "CLAUDE.md", "projects.md")
 KEYWORDS_FACT = re.compile(r"keywords\.py\b.*?\bfact\b", re.I | re.S)
 
@@ -691,8 +695,9 @@ def check(call):
     if SEND_TOOLS.match(tool):
         raise Block(f"{tool} sends or types data; the routine never sends anything (drafts go in applications/)")
     agent = call.get("agent_type") or ""
-    if agent == "ad-reader" and "gmail" in tool.lower():
-        raise Block("the ad reader has no mail tools; mail goes through the mail reader")
+    if agent == "ad-reader" and not AD_READER_TOOLS.fullmatch(tool):
+        raise Block(f"the ad reader only reads ads (files, web, Indeed jobs, the obscura browser), not {tool}; "
+                    "mail goes through the mail reader")
     if agent == "mail-reader" and (tool in ("WebFetch", "WebSearch")
                                    or (tool.startswith("mcp__") and "gmail" not in tool.lower())):
         raise Block("the mail reader only reads Gmail: no web, browser or Indeed tools")
