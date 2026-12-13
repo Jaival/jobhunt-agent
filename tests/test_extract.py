@@ -1,6 +1,7 @@
 """Ad extracts (S2-1): the schema check and the link / instruction guard on the fact fields."""
 import argparse
 import copy
+import csv
 import json
 import os
 import re
@@ -229,6 +230,71 @@ def test_reader_reply_hook_saves_only_the_ad_readers_reply(sample, tmp_path):
     assert r.returncode == 0 and "reader_reply:" in r.stderr   # never exit 2: that would keep the reader running
     assert run({**reply, "agent_type": "mail-reader", "agent_id": "m1"}).returncode == 0
     assert (ws / "data" / "ads" / "incoming" / "m1.json").exists()
+
+
+def test_reader_reply_hook_keeps_umlauts(tmp_path):
+    """Claude Code sends UTF-8; Windows' own stdin encoding is cp1252, which has no byte 0x9D (in the ” below)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+    reply = '{"extracts": [], "x": "Größe – „Prüfung“ ”"}'
+    event = {"agent_type": "ad-reader", "agent_id": "a1", "last_assistant_message": reply}
+    r = subprocess.run([sys.executable, str(TOOLS / "hooks" / "reader_reply.py")], capture_output=True,
+                       input=json.dumps(event, ensure_ascii=False).encode("utf-8"),
+                       env={**env, "JOBHUNT_ROOT": str(tmp_path)})
+    assert r.returncode == 0 and r.stderr == b""
+    assert (tmp_path / "data" / "ads" / "incoming" / "a1.json").read_text(encoding="utf-8") == reply
+
+
+def damaged(value):
+    """value as the reader-reply hook stored it on Windows before it read UTF-8."""
+    if isinstance(value, str):
+        return value.encode("utf-8").decode("cp1252")
+    if isinstance(value, list):
+        return [damaged(v) for v in value]
+    if isinstance(value, dict):
+        return {k: damaged(v) for k, v in value.items()}
+    return value
+
+
+def test_repair_restores_damaged_extracts_and_ledger_rows(sample, tool):
+    good = {**GOOD, "title": "Prüfer für Größen – „Labor“", "company": "Müller"}
+    ads, folder = sample / "data" / "ads", sample / "applications" / "_sent" / "2026-11-20_Mueller_Pruefer"
+    ads.mkdir(parents=True)
+    folder.mkdir(parents=True)
+    intact = json.dumps({**GOOD, "title": "Prüfer in São Paulo"}, ensure_ascii=False)
+    (ads / "ok.json").write_text(intact, encoding="utf-8")
+    (ads / "tasks.json").write_text('{"ids": ["Ã¼"]}', encoding="utf-8")
+    for f in (ads / "bad.json", folder / "ad.json"):
+        f.write_text(json.dumps(damaged(good), ensure_ascii=False), encoding="utf-8")
+
+    ledger_file = sample / "data" / "seen_jobs.csv"
+    with ledger_file.open("w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerows([
+            ["key", "job_id", "company", "title", "verdict"],
+            ["m ller|pr fer", "a", damaged("Müller"), damaged("Prüfer"), "screened"],
+            ["k hler|g rtner", "b", damaged("Köhler"), damaged("Gärtner"), "screened"],
+            ["köhler|gärtner", "c", "Köhler", "Gärtner", "applied"]])   # the same job, added again undamaged
+    before = ledger_file.read_bytes(), (ads / "bad.json").read_bytes()
+
+    r = tool("extract.py", "repair", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "WOULD REPAIR data/ads/bad.json" in r.stdout and "ok.json" not in r.stdout
+    assert (ledger_file.read_bytes(), (ads / "bad.json").read_bytes()) == before
+
+    r = tool("extract.py", "repair")
+    assert r.returncode == 0, r.stderr
+    for f in (ads / "bad.json", folder / "ad.json"):
+        assert json.loads(f.read_text(encoding="utf-8")) == good
+    assert (ads / "ok.json").read_text(encoding="utf-8") == intact
+    assert (ads / "tasks.json").read_text(encoding="utf-8") == '{"ids": ["Ã¼"]}'
+    with ledger_file.open(encoding="utf-8", newline="") as f:
+        rows = {row["job_id"]: row for row in csv.DictReader(f)}
+    assert (rows["a"]["company"], rows["a"]["title"], rows["a"]["key"]) == ("Müller", "Prüfer", "müller|prüfer")
+    assert rows["b"]["company"] == damaged("Köhler") and len(rows) == 3     # two rows for one job: never merged
+    assert "CLASH" in r.stdout and r.stdout.count("köhler|gärtner") == 1
+
+    r = tool("extract.py", "repair")
+    assert "REPAIRED" not in r.stdout and "CLASH" in r.stdout
+    assert "0 file(s) and 0 ledger row(s)" in r.stdout
 
 
 def test_save_prints_mail_lines_and_refuses_unsafe_ones(ws, tool):

@@ -85,6 +85,9 @@ technical. Never edit files in engine/ yourself.
      the top of engine/tools/cv_map.py) until `python engine/tools/cv_map.py check` says OK.
    - "not read by this engine": find out what the key did (the patch, the old engine's code in
      backups/pre-upgrade-<date>/engine-old/). If a new setting covers it, use it; otherwise it's a custom.md wish.
+   - Coming from 2.0.1 or older: run `python engine/tools/extract.py repair --dry-run`. When it lists damaged
+     umlauts ("Ã¼" for "ü"), show the list and, on a yes, run it without `--dry-run`. Show every `CLASH` (the
+     same job twice in the ledger) and let the user decide which row stays.
 6. **Check:** `python engine/tools/setup_check.py --init` must say READY. Fix every TODO; explain the warnings.
 7. **Prove it:** `python engine/tools/upgrade.py compare`. "SAME DOCUMENTS" means the new engine builds exactly
    what the old one did and keeps the same job titles. For each difference, look at the built files in

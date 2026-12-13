@@ -39,6 +39,16 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   companies.md careers pages without an API endpoint. Both need the obscura browser (`search.obscura` when it
   isn't on PATH) and are off until you set them. New jobs go to the ad reader by their link; listing pages use no
   tokens. A page behind a bot check is reported as an error and left alone.
+- `extract.py repair [--dry-run]` restores umlauts that earlier engines damaged on Windows in the saved ad extracts
+  and the ledger. A row whose repaired key another row already has is listed and left alone.
+
+### Fixed
+- On Windows, umlauts and other special characters in the readers' replies are stored correctly (before: "Ã¼" for
+  "ü"), so titles, keywords and ledger matches of German ads are right. A reply with certain characters, such as a
+  closing quotation mark, is no longer lost.
+
+### Migration
+- "update the engine" runs `extract.py repair` once, as a dry run first, and repairs after your yes.
 
 ## [2.0.1] - 2026-12-04: upgrade guide
 

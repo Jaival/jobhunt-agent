@@ -26,7 +26,7 @@ AGENTS = {"ad-reader", "mail-reader"}
 
 
 def main():
-    event = json.loads(sys.stdin.read() or "{}")
+    event = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")  # text stdin is cp1252 on Windows
     reply = event.get("last_assistant_message") or ""
     if event.get("agent_type") not in AGENTS or not reply.strip():
         return
