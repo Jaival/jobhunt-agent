@@ -1,11 +1,16 @@
 """The workspace permission template and permissions.install (S1-1): what it denies, and merging without loss."""
 import fnmatch
 import json
+import os
+import shutil
+import subprocess
+import sys
 
 import pytest
 import yaml
 
 import permissions
+from conftest import TOOLS, runner
 
 DENY = json.loads(permissions.TEMPLATE.read_text(encoding="utf-8"))["permissions"]["deny"]
 TOOL_RULES = [r for r in DENY if "(" not in r]
@@ -201,3 +206,77 @@ def test_install_saves_an_edited_claude_file_before_replacing_it(tmp_path):
     assert f"saved the old .claude/agents/tailor.md to backups/{folder}/" in added
     assert not [a for a in permissions.install(tmp_path) if a.startswith("saved ")]
     assert [p.name for p in keep.parent.iterdir()] == ["tailor.md"]
+
+
+# ---------- sessions in git worktrees of the workspace (a scheduler that starts each run in a fresh one) ----------
+
+def git(root, *args):
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@localhost", "-c",
+                    "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+
+def settings_of(root):
+    return json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def worktree(sample, tool, tmp_path):
+    """The sample workspace as a git repo with one linked worktree; returns the worktree's folder."""
+    tool("setup_check.py", "--init")
+    git(sample, "add", "-A")
+    git(sample, "commit", "-q", "-m", "start")
+    git(sample, "worktree", "add", "-q", "-b", "run", str(tmp_path / "session"))
+    return tmp_path / "session"
+
+
+def test_a_workspace_without_worktrees_gets_no_root(sample, tool):
+    tool("setup_check.py", "--init")
+    data = settings_of(sample)
+    assert "env" not in data and "additionalDirectories" not in data["permissions"]
+
+
+def test_init_points_worktree_sessions_at_the_workspace(sample, tool, worktree):
+    root = sample.resolve().as_posix()
+    assert f"env JOBHUNT_ROOT={root}" in permissions.missing(sample)
+    data = settings_of(sample)
+    (sample / ".claude" / "settings.json").write_text(json.dumps({**data, "env": {"MINE": "1"}}), encoding="utf-8")
+    tool("setup_check.py", "--init")
+    data = settings_of(sample)
+    assert data["env"] == {"MINE": "1", "JOBHUNT_ROOT": root}
+    assert data["permissions"]["additionalDirectories"] == [root]
+    assert permissions.install(sample) == []
+    assert "env" not in permissions.wanted({}, worktree)      # a worktree is never the workspace to point at
+
+
+def check_item(tool, item):
+    return next((c for c in json.loads(tool("setup_check.py", "--json").stdout)["checks"] if c["item"] == item), None)
+
+
+def test_setup_check_says_when_worktrees_do_not_get_the_settings_yet(sample, tool, worktree, tmp_path):
+    item = ".claude/ reaches sessions in git worktrees"
+    tool("setup_check.py", "--init")                           # writes the root, not committed yet
+    assert check_item(tool, item)["status"] == "warn" and "commit" in check_item(tool, item)["fix"]
+    git(tmp_path, "init", "-q", "--bare", "remote.git")
+    git(sample, "remote", "add", "origin", str(tmp_path / "remote.git"))
+    git(sample, "push", "-q", "-u", "origin", "HEAD")
+    git(sample, "add", "-A")
+    git(sample, "commit", "-q", "-m", "root")
+    assert check_item(tool, item)["status"] == "warn"          # worktrees may start from the remote branch
+    git(sample, "push", "-q")
+    assert check_item(tool, item)["status"] == "ok"
+
+
+def test_setup_check_warns_inside_a_worktree(sample, worktree):
+    c = check_item(runner(worktree), "this folder is the workspace, not a git worktree of it")
+    assert c["status"] == "warn" and str(sample.resolve()) in c["fix"]
+
+
+def test_setup_check_stops_when_the_stored_root_is_gone(sample, tmp_path):
+    """The workspace was moved: --init must not build a new one at the old path."""
+    shutil.copytree(TOOLS, sample / "engine" / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    old = tmp_path / "old place"
+    r = subprocess.run([sys.executable, str(sample / "engine" / "tools" / "setup_check.py"), "--init"],
+                       capture_output=True, text=True, encoding="utf-8",
+                       env={**os.environ, "JOBHUNT_ROOT": str(old), "PYTHONIOENCODING": "utf-8", "JOBHUNT_OFFLINE": "1"})
+    assert r.returncode == 1 and "JOBHUNT_ROOT" in r.stderr and str(old) in r.stderr
+    assert not old.exists()

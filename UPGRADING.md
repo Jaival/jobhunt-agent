@@ -81,6 +81,9 @@ technical. Never edit files in engine/ yourself.
    missing permission rules to `.claude/settings.json` (existing rules stay).
    - "permission rules: NOT INSTALLED": the file isn't valid JSON. Show the user the error, fix the file with
      their OK, and run `python engine/tools/setup_check.py --init`.
+   - "env JOBHUNT_ROOT=..." means that a scheduler runs sessions in git worktrees of this workspace. Those sessions
+     get only committed files, so tell the user to commit `.claude/` and to push it when the worktrees start from a
+     remote branch (SETUP.md, "Schedulers that use git worktrees"). Never push yourself.
    - "CV map: PROBLEMS": fix cv/layout.yaml with `python engine/tools/cv_map.py outline <file>` (the format is at
      the top of engine/tools/cv_map.py) until `python engine/tools/cv_map.py check` says OK.
    - "not read by this engine": find out what the key did (the patch, the old engine's code in

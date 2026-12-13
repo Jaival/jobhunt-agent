@@ -42,6 +42,14 @@ def toplevel(root):
     return Path(r.stdout.strip()).resolve() if r.returncode == 0 else None
 
 
+def worktrees(root):
+    """The main folder of root's repo first, then its linked git worktrees; [] when root isn't in a git repo."""
+    if not shutil.which("git"):
+        return []
+    out = git(root, "worktree", "list", "--porcelain").stdout
+    return [Path(line.removeprefix("worktree ")).resolve() for line in out.splitlines() if line.startswith("worktree ")]
+
+
 def init(root=ROOT):
     """git init the workspace when it isn't in a repo yet. Returns what it did (a list of lines for setup_check)."""
     if not shutil.which("git"):

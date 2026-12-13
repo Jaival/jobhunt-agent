@@ -154,6 +154,9 @@ def protected(cfg):
     """Workspace paths (resolved) that tool calls must not write: engine/, .claude/, the guard's own heartbeat and
     log, the master files."""
     paths = [ROOT / "engine", ROOT / ".claude", HEARTBEAT, LOG]
+    session = Path(os.environ.get("CLAUDE_PROJECT_DIR") or ROOT)
+    if session.resolve() != ROOT.resolve():  # a git worktree of the workspace: its hooks and settings are in use
+        paths += [session / "engine", session / ".claude"]
     for key in ("master_cv", "master_letter"):
         if cfg.get(key):
             paths.append(ROOT / str(cfg[key]))
@@ -841,7 +844,8 @@ def status():
         state, age = {}, None
     if age is None or age > FRESH:
         print("guard NOT active: no tool call reached engine/tools/hooks/guard.py in this session. The task must be "
-              "a local Code-tab task on this folder; run python engine/tools/setup_check.py --init")
+              "a local Code-tab task on this folder; run python engine/tools/setup_check.py --init (a session in a "
+              "git worktree also needs .claude/ committed and pushed: SETUP.md)")
         return 1
     reasons, errors = [], 0
     if LOG.exists():

@@ -14,7 +14,8 @@ Before the first ad, Read `engine/templates/ad_extract.schema.json`: its field d
 you fill in (German levels, importance, what counts as closed).
 
 ## What you get
-A list of tasks, one per line:
+A list of tasks, one per line. When the first line is `workspace <path>`, your session runs in another folder: Read
+the schema and the ad files by their full path under that one (`<path>/engine/...`, `<path>/data/ads/...`).
 - `read <id> | file data/ads/<id>.txt | <title> | <company> | <url>`: Read that file, it holds the ad text.
 - `read <id> | url <https://...> | <title> | <company> | <url>`: open the page in the browser (obscura:
   `browser_navigate` with waitUntil "domcontentloaded", then `browser_markdown` with max_chars 12000; if navigate
