@@ -35,6 +35,9 @@ Usage (from the workspace folder):
         fallback without the subagent: reads the pending ad files with a headless `claude -p` call (no tools)
     python engine/tools/extract.py attach <id> applications/<folder>   copy the extract and ad text (ad.json, ad.txt)
     python engine/tools/extract.py check <file.json | folder> [...]  exit 0 when every extract is valid
+    python engine/tools/extract.py repair [--dry-run]
+        restore the umlauts that the reader-reply hook of engine 2.0.1 and older damaged on Windows ("ü" stored as
+        "Ã¼"), in data/ads/, applications/**/ad.json and the ledger; safe to run again
 """
 import argparse
 import hashlib
@@ -744,6 +747,67 @@ def cmd_check(a):
     return 1 if bad or not files else 0
 
 
+def undamage(value):
+    """value with every string that was UTF-8 read as cp1252 ("Ã¼" for "ü") restored; other strings stay."""
+    if isinstance(value, str):
+        try:
+            return value.encode("cp1252").decode("utf-8")
+        except UnicodeError:  # real text: its umlauts aren't valid UTF-8 bytes
+            return value
+    if isinstance(value, list):
+        return [undamage(v) for v in value]
+    if isinstance(value, dict):
+        return {k: undamage(v) for k, v in value.items()}
+    return value
+
+
+def cmd_repair(a):
+    import appdirs
+    import atomic
+    import ledger
+    done = "WOULD REPAIR" if a.dry_run else "REPAIRED"
+    ads = [f for f in sorted(ads_dir().glob("*.json")) if f != tasks_file()]
+    files = 0
+    for f in ads + [d / "ad.json" for _, d in appdirs.iter_folders() if (d / "ad.json").exists()]:
+        name = f.relative_to(ledger.ROOT).as_posix()
+        try:
+            old = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError as e:
+            print(f"SKIPPED {name}: can't be read as UTF-8 JSON ({type(e).__name__})")
+            continue
+        new = undamage(old)
+        if new == old:
+            continue
+        if problems(new):
+            print(f"SKIPPED {name}: not a valid extract ({problems(new)[0]})")
+            continue
+        files += 1
+        if not a.dry_run:
+            atomic.write_text(f, json.dumps(new, ensure_ascii=False, indent=1) + "\n")
+        print(f"{done} {name}: {new['title']} | {new['company']}")
+    rows, changed = ledger.load(), 0
+    by_key = {r["key"]: r for r in rows}
+    for r in rows:
+        new = {k: undamage(r[k]) for k in ("company", "title", "note")}
+        if all(r[k] == v for k, v in new.items()):
+            continue
+        key = ledger.make_key(new["company"], new["title"])
+        other = by_key.get(key, r)
+        if other is not r:
+            print(f"CLASH   two ledger rows for {key}; neither is changed:")
+            for x in (r, other):
+                print(f"        {x['first_seen']} {x['verdict']} {x['score']} | {x['company']} | {x['title']} | {x['url']}")
+            continue
+        changed += 1
+        r.update(new, key=key)
+        by_key[key] = r
+        print(f"{done} ledger row: {r['company']} | {r['title']}")
+    if changed and not a.dry_run:
+        ledger.save(rows)
+    print(f"{files} file(s) and {changed} ledger row(s) {'to repair' if a.dry_run else 'repaired'}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -763,10 +827,12 @@ def main():
     e.add_argument("url")
     c = sub.add_parser("check")
     c.add_argument("paths", nargs="+")
+    rep = sub.add_parser("repair")
+    rep.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     return {"pending": cmd_pending, "add": cmd_add, "save": cmd_save, "read": cmd_read, "attach": cmd_attach, "endpoint": cmd_endpoint,
-            "check": cmd_check}[a.cmd](a)
+            "check": cmd_check, "repair": cmd_repair}[a.cmd](a)
 
 
 if __name__ == "__main__":
