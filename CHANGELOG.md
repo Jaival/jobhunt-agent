@@ -58,6 +58,8 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 - On Windows, umlauts and other special characters in the readers' replies are stored correctly (before: "Ã¼" for
   "ü"), so titles, keywords and ledger matches of German ads are right. A reply with certain characters, such as a
   closing quotation mark, is no longer lost.
+- In Claude Code's Auto mode the readers' replies are saved by the hook too. Before, the hook found no reply there and
+  the daily run had to write each one out itself.
 
 ### Migration
 - "update the engine" runs `extract.py repair` once, as a dry run first, and repairs after your yes.
