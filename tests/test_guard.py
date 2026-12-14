@@ -378,6 +378,37 @@ def test_launcher_runs_the_engine_guard_or_lets_calls_through(tmp_path):
     assert (ws / "data" / "guard.log").is_file()       # the workspace root comes from the engine's location
 
 
+def test_a_worktree_session_is_guarded_by_the_main_workspace(sample, tmp_path):
+    """The worktree has .claude/ but no engine/ (it is git-ignored); JOBHUNT_ROOT names the main workspace."""
+    session = tmp_path / "session"
+    hooks = ENGINE / "templates" / "workspace" / ".claude" / "hooks"
+    shutil.copytree(hooks, session / ".claude" / "hooks", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(TOOLS, sample / "engine" / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    env = {**os.environ, "JOBHUNT_ROOT": str(sample), "CLAUDE_PROJECT_DIR": str(session)}
+
+    def start(hook, **event):
+        return subprocess.run([sys.executable, str(session / ".claude" / "hooks" / hook)], env=env, encoding="utf-8",
+                              input=json.dumps({"session_id": "s", "cwd": str(session), **event}), capture_output=True)
+
+    def write(path):
+        return start("jobhunt_guard.py", tool_name="Write", tool_input={"file_path": str(path)}).returncode
+
+    def bash(command):
+        return start("jobhunt_guard.py", tool_name="Bash", tool_input={"command": command}).returncode
+
+    for path in (sample / "engine" / "x.py", sample / ".claude" / "settings.json", ".claude/settings.json",
+                 session / "engine" / "x.py"):
+        assert write(path) == 2, path
+    assert write(sample / "daily" / "2026-12-14.md") == 0
+    assert bash(f'cd "{sample.as_posix()}" && echo x > engine/x.py') == 2
+    assert bash("rm -rf .claude") == 2
+    assert bash(f'cd "{sample.as_posix()}" && python engine/tools/ledger.py check "a" "b"') == 0
+    assert json.loads((sample / "data" / "guard.json").read_text(encoding="utf-8"))["calls"] == 8
+    start("reader_reply.py", agent_type="ad-reader", agent_id="a1", last_assistant_message="{}")
+    assert (sample / "data" / "ads" / "incoming" / "a1.json").is_file()
+    assert not (session / "data").exists()
+
+
 def test_setup_check_proves_the_hook_starts(tool, sample):
     check = lambda: next(c for c in json.loads(tool("setup_check.py", "--init", "--json").stdout)["checks"]
                          if c["item"] == "guard hook starts and blocks")

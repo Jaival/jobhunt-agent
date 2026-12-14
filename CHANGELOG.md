@@ -13,6 +13,13 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 ## [Unreleased]
 
 ### Behaviour changes
+- A run that a scheduler starts in a git worktree of the workspace now works on the workspace itself, with the guard
+  on. Before, the guard was off in a worktree without `engine/`, and the readers' replies, and sometimes the whole
+  run's results, stayed in the worktree. When the workspace has worktrees, `setup_check.py --init` writes
+  `JOBHUNT_ROOT` and an additional directory into `.claude/settings.json`; you commit and push that file. Workspaces
+  without worktrees don't change.
+- `setup_check.py` stops when `JOBHUNT_ROOT` names a folder without a workspace (it was moved), instead of starting
+  the setup interview there.
 - Indeed short links (`to.indeed.com`) from the readers are no longer refused: `extract.py save` resolves each
   one with a single HEAD request to Indeed (only the redirect's job key is used, no page is read) and adds the
   job. A lead without a usable link (a job alert that gives none, or a short link that doesn't resolve) prints
@@ -54,6 +61,8 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 
 ### Migration
 - "update the engine" runs `extract.py repair` once, as a dry run first, and repairs after your yes.
+- Only when your scheduler uses git worktrees: after the update commit `.claude/`, and push it when the worktrees
+  start from a remote branch (SETUP.md, "Schedulers that use git worktrees").
 
 ## [2.0.1] - 2026-12-04: upgrade guide
 

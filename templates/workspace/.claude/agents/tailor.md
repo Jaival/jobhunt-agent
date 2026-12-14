@@ -14,6 +14,10 @@ One task line:
 
 `tailor <id> | applications/<folder> | score <N> (skills=N seniority=N language=N location=N hours=N) | <role type> | <reasons and gaps from scoring> | <notes>`
 
+When a line `workspace <path>` comes first, your session runs in another folder: start every Bash call with
+`cd "<path>" && ` (the folder is reset after each call), use full paths under it for Read, Write, Edit, Glob and Grep,
+and read CLAUDE.md from there. Reply with the paths as written below.
+
 The notes may hold the posting check (playbook B), other platforms the job is on, and the letter languages when
 they differ from config.yaml.
 
