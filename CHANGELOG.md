@@ -22,6 +22,28 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   its messages until it ends and that a message with no tool call ends the run. Before the final summary it checks
   that every step is done or skipped by its own rule and that no tailor subagent is still running. An action that
   RULES.md says needs your yes is skipped and listed under "Your actions", as before.
+- The guard now lets the ad reader call only what it needs: reading files, web search and fetch, the Indeed job
+  tools and obscura's `browser_navigate`, `browser_markdown`, `browser_evaluate`, `browser_links` and
+  `browser_close`. Another browser or MCP server (for example the T3 Code one) is blocked and listed in the brief.
+  Both readers also no longer get the T3 Code tools. The reader's agent files are yours once installed: the guard
+  part applies to every workspace, the agent part when "update the engine" refreshes them.
+- The guard's leak check reads a hyphenated URL slug with words up to 40 characters (before: 30), so job links
+  with long German words are no longer blocked.
+- A ledger match by company and title now needs a company. A job without one matches by link or id only.
+- The brief's Sources line says whether the run had the obscura browser or WebFetch only.
+- LinkedIn and XING in the sources.md template: single job pages from alert emails, no search crawling. Your own
+  sources.md is not changed.
+- StepStone in the sources.md template: search pages without a ?... part, which its robots.txt disallows. The
+  search is no longer narrowed to the last 7 days, IT or English ads by the URL.
+- EnglishJobs.de is off in the sources.md template: its job pages mostly can't be read (bot checks, empty pages).
+
+### Added
+- Job boards without an API can be listed in code instead of by a model: `search.web` in config.yaml takes search
+  pages of StepStone (without a query string that its robots.txt disallows), GermanTechJobs and Stellenwerk, and
+  `search.web_careers: true` adds the
+  companies.md careers pages without an API endpoint. Both need the obscura browser (`search.obscura` when it
+  isn't on PATH) and are off until you set them. New jobs go to the ad reader by their link; listing pages use no
+  tokens. A page behind a bot check is reported as an error and left alone.
 
 ## [2.0.1] - 2026-12-04: upgrade guide
 

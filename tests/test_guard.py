@@ -520,6 +520,7 @@ NAVIGATION_URLS = [
     "http://www.frankenthal.de/benefits",
     "https://www.acme.com/jobs/WerkstudentMarketingKommunikationMannheim",
     "https://www.acme.com/jobs?id=12345678901234567890&ref=1234-5678-9012",
+    "https://www.stepstone.de/stellenangebote--Werkstudent-Marketing-Berlin-AG-Wirtschaftspruefungsgesellschaft--14607907-inline.html",
     "https://www.acme.com/jobs/koch",
     "https://www.acme.com/team/fischer-gruppe",
 ]
@@ -537,6 +538,11 @@ def test_navigation_keeps_real_job_urls_working(nav, url):
     ("mail-reader", "WebSearch", {"query": "jobs"}),
     ("mail-reader", "mcp__obscura__browser_navigate", {"url": "https://rest.arbeitsagentur.de/x"}),
     ("mail-reader", "mcp__claude_ai_Indeed__search_jobs", {"query": "x"}),
+    ("ad-reader", "mcp__t3-code__send_to_user", {"message": "x"}),
+    ("ad-reader", "mcp__t3-code__preview_navigate", {"url": "https://rest.arbeitsagentur.de/x"}),
+    ("ad-reader", "mcp__Claude_Browser__navigate", {"url": "https://rest.arbeitsagentur.de/x"}),
+    ("ad-reader", "mcp__obscura__browser_click", {"selector": "a"}),
+    ("ad-reader", "Bash", {"command": "ls"}),
 ])
 def test_each_reader_keeps_to_its_tools(guard, agent, tool, tool_input):
     assert blocked(guard(tool, _agent=agent, **tool_input), "reader")
@@ -546,6 +552,10 @@ def test_each_reader_keeps_to_its_tools(guard, agent, tool, tool_input):
     ("mail-reader", "mcp__claude_ai_Gmail__search_threads", {"query": "Bewerbung newer_than:1d"}),
     ("mail-reader", "Read", {"file_path": "sources.md"}),
     ("ad-reader", "mcp__claude_ai_Indeed__get_job_details", {"job_id": "abc"}),
+    ("ad-reader", "mcp__679f2676-0000-4000-8000-000000000000__search_jobs", {"search": "x"}),
+    ("ad-reader", "mcp__obscura__browser_navigate", {"url": "https://rest.arbeitsagentur.de/x"}),
+    ("ad-reader", "mcp__obscura__browser_markdown", {"max_chars": 12000}),
+    ("ad-reader", "mcp__obscura__browser_close", {}),
     (None, "mcp__claude_ai_Gmail__search_threads", {"query": "Bewerbung newer_than:1d"}),
 ])
 def test_reader_rules_do_not_block_the_right_tools(guard, agent, tool, tool_input):

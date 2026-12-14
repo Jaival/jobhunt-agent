@@ -5,6 +5,11 @@ one nationwide pass),
 Arbeitnow API (German site only), and the Personio / Ashby / Greenhouse / Lever endpoints listed in
 companies.md. Indeed (connector) and Gmail alerts stay manual tool calls in the routine.
 
+Optional, off until config.yaml asks for it: job boards without an API (search.web, the boards in BOARDS) and the
+careers pages of companies.md rows without an API endpoint (search.web_careers) are listed with the obscura
+browser (`obscura fetch --dump links`, never in stealth mode), so no model reads a listing page. These jobs have no
+ad text here: the ad reader reads each new one by its link.
+
 Titles are filtered by the profile: block in config.yaml (role types, include / exclude words; scope.py), and
 locations by search.regions when it is set (for example [Bayern]; scope.Region).
 Writes data/candidates.json (all in-scope jobs, each marked new / seen) and prints the new ones. Ad texts go to
@@ -22,11 +27,14 @@ import base64
 import datetime as dt
 import html
 import json
+import os
 import re
+import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -36,7 +44,7 @@ import extract  # noqa: E402
 import ledger  # noqa: E402
 import version  # noqa: E402
 from config import CFG, ConfigError  # noqa: E402
-from scope import Region, Scope, role_type, search_areas  # noqa: E402
+from scope import Region, Scope, obscura_path, role_type, search_areas  # noqa: E402
 
 ROOT = ledger.ROOT
 OUT = ROOT / "data" / "candidates.json"
@@ -50,6 +58,13 @@ ARBEITNOW = "https://www.arbeitnow.com/api/job-board-api"
 GIVE_UP = 3  # detail fetches failing in a row before the rest are skipped
 MAX_FIELD = 200  # characters kept of an API title, company, location or date
 DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}|-")
+# The boards search.web may list: host -> (name, the path of a job link there). Anything else on the page is skipped.
+BOARDS = {
+    "www.stepstone.de": ("StepStone", re.compile(r"/stellenangebote--[^/]+--\d+-inline\.html")),
+    "germantechjobs.de": ("GermanTechJobs", re.compile(r"/jobs/[^/]+-[^/]+")),
+    "www.stellenwerk.de": ("Stellenwerk", re.compile(r"/[^/]+/[^/]+-(?P<posted>\d{6})-\d+")),
+}
+WEB_PAGES = 10  # pages per board and run (sources.md etiquette)
 
 # Title filter (routine step 3): built from the profile: block in config.yaml, see scope.py.
 try:
@@ -236,6 +251,95 @@ def watchlist(since, status):
     return [j for j in out if not j["posted"] or j["posted"] >= since]
 
 
+def dump_links(url):
+    """(link, link text) for every link obscura sees on the page. No stealth mode: a bot check stays one."""
+    if os.environ.get("JOBHUNT_OFFLINE"):
+        raise RuntimeError("offline (JOBHUNT_OFFLINE)")
+    r = subprocess.run([obscura_path(CFG.get("search")), "fetch", "--dump", "links", "--quiet", "--timeout", "45", url],
+                       capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+    if r.returncode:
+        raise RuntimeError(f"obscura exit code {r.returncode}")
+    return [line.partition("\t")[::2] for line in r.stdout.splitlines()]
+
+
+def web_pages():
+    """(label, page URL, board) for each page to list: search.web, then with search.web_careers the careers page of
+    every companies.md row without an API endpoint (board None)."""
+    search = CFG.get("search") or {}
+    pages = []
+    for url in search.get("web") or []:
+        parts = urlsplit(str(url))
+        board = BOARDS.get(parts.hostname) if parts.scheme == "https" else None
+        if not board:
+            raise ValueError(f"config.yaml search.web: {url} isn't an https page of {', '.join(BOARDS)}")
+        # StepStone's robots.txt disallows every query string except /jobs/...?q=
+        if board[0] == "StepStone" and parts.query and not (
+                parts.path.startswith("/jobs/") and parts.query.startswith("q=")):
+            raise ValueError(f"config.yaml search.web: StepStone's robots.txt disallows {url}; remove the ?... part")
+        pages.append((board[0], str(url), board))
+        if sum(p[0] == board[0] for p in pages) > WEB_PAGES:
+            raise ValueError(f"config.yaml search.web: more than {WEB_PAGES} {board[0]} pages")
+    if search.get("web_careers"):
+        for _, cells in extract.watch_rows((ROOT / "companies.md").read_text(encoding="utf-8").splitlines()):
+            if cells[2] and not extract.endpoint_ats((cells[4].split() or [""])[0]):
+                url = cells[2].split()[0]
+                pages.append((cells[1], url if url.startswith("https://") else f"https://{url}", None))
+    return pages
+
+
+def web_job(page, board, link, text):
+    """The job a link on a listing page points to, or None when it isn't a job link."""
+    parts, host = urlsplit(link), urlsplit(page).hostname
+    if parts.scheme != "https" or parts.hostname != host:
+        return None
+    title, company, posted = text.strip(), "", ""
+    if board:
+        match = board[1].fullmatch(parts.path)
+        # GermanTechJobs links each job twice; only the one from its table of titles has the title as text
+        if not match or (board[0] == "GermanTechJobs" and "mygoogle_table_results" not in parts.query):
+            return None
+        url = f"https://{host}{parts.path}"  # without the tracking parameters, so the ledger knows it next time
+        if board[0] == "Stellenwerk":  # "<title>  <company>·<address> ..."
+            title, _, rest = title.partition("  ")
+            company = rest.partition("\u00b7")[0].strip() if "\u00b7" in rest else ""
+            try:
+                posted = f"{dt.datetime.strptime(match['posted'], '%y%m%d'):%Y-%m-%d}"
+            except ValueError:
+                pass
+    else:  # a careers page: the title filter is what tells a job link from the menu
+        if parts.path.rstrip("/") == urlsplit(page).path.rstrip("/") or len(title) > MAX_FIELD or not in_scope(title):
+            return None
+        url = f"https://{host}{parts.path}" + (f"?{parts.query}" if parts.query else "")
+    if not title:
+        return None
+    return dict(id=extract.lead_id(url), title=title, company=company, location="", posted=posted, url=url, web=True)
+
+
+def web(since, status):
+    """Jobs from listing pages (web_pages). A page that fails or shows no job (bot check, empty page, new layout)
+    is reported as that board's error, and the other pages still run."""
+    jobs, counts, errors = {}, {}, {}
+    for i, (label, page, board) in enumerate(web_pages()):
+        if i:
+            time.sleep(3)
+        try:
+            links = dump_links(page)
+            found = [j for link, text in links if (j := web_job(page, board, link, text))]
+            # a board's search page always has jobs; a careers page may have none that are in scope
+            if not links or (board and not found):
+                raise RuntimeError("blocked or empty page (no job links)")
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
+            errors[label] = str(e)
+            continue
+        source = label if board else f"Careers ({label})"
+        for j in found:
+            jobs.setdefault(j["url"], {**j, "source": source, "company": j["company"] if board else label})
+        counts[label] = len({j["url"] for j in jobs.values() if j["source"] == source})
+    status.update({k: f"{v} jobs" for k, v in counts.items()})
+    status.update({k: f"error: {v}" for k, v in errors.items()})
+    return [j for j in jobs.values() if not j["posted"] or j["posted"] >= since]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--days", type=int, default=3, help="posted within the last N days (default 3)")
@@ -245,10 +349,15 @@ def main():
     since = f"{dt.date.today() - dt.timedelta(days=a.days):%Y-%m-%d}"
     status = {"Arbeitsagentur": {}, "Arbeitnow": {}, "Watchlist": {}}
 
+    sources = [("Arbeitsagentur", lambda s: arbeitsagentur(since, a.days, s)),
+               ("Arbeitnow", lambda s: arbeitnow(since, s)),
+               ("Watchlist", lambda s: watchlist(since, s))]
+    if (CFG.get("search") or {}).get("web") or (CFG.get("search") or {}).get("web_careers"):
+        status["Web"] = {}
+        sources.append(("Web", lambda s: web(since, s)))
+
     found = []
-    for name, fn in (("Arbeitsagentur", lambda s: arbeitsagentur(since, a.days, s)),
-                     ("Arbeitnow", lambda s: arbeitnow(since, s)),
-                     ("Watchlist", lambda s: watchlist(since, s))):
+    for name, fn in sources:
         try:
             jobs = fn(status[name])
             status[name]["in_window"] = len(jobs)
@@ -264,9 +373,10 @@ def main():
         if not in_scope(j["title"]) or not REGION.keep(j):
             continue
         key = ledger.make_key(j["company"], j["title"])
-        if key in seen_keys:  # same job on several sources this run
+        same = key if j["company"] else j["id"]  # without a company, equal titles are different jobs
+        if same in seen_keys:  # same job on several sources this run
             continue
-        seen_keys.add(key)
+        seen_keys.add(same)
         hit = idx.find(j["company"], j["title"], j["url"], j["id"])
         j.update(role_type=role_type(j["title"]), key=key,
                  seen=bool(hit), seen_as=f"{hit['first_seen']} {hit['verdict']} {hit['score']}".strip() if hit else "")
