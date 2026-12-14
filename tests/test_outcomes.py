@@ -147,6 +147,15 @@ def test_a_fresh_review_starts_the_count_again(tool, ws):
     assert line(run(tool), "REVIEW DUE") == "REVIEW DUE 10 new rejections since 2026-06-20"
 
 
+def test_a_rejection_after_the_review_doesnt_make_an_old_interview_new(tool, ws):
+    write(ws, "reviews/2026-06-20_outcome-review.md", "# Review\n")
+    add(ws, 1, sent=-40, Interview_Date=-20, answer=-5, status="Rejected")     # interview before the review
+    add(ws, 20, sent=-5)
+    assert line(run(tool), "REVIEW DUE") == "REVIEW DUE 20 sent and no interview since 2026-06-20"
+    add(ws, 1, sent=-40, Interview_Date=-4, answer=-3, status="Rejected")      # interview after it
+    assert "REVIEW DUE" not in run(tool)
+
+
 # ---------- one change at a time ----------
 
 CHANGE = """# Review
@@ -259,8 +268,15 @@ def test_days_auto_covers_the_gap_since_the_last_full_brief(ws, gap, days):
     today = dt.date.today()
     if gap is not None:
         write(ws, f"daily/{today - dt.timedelta(days=gap)}.md", "engine 1.0.0\n\n## Decisions\n")
-        write(ws, f"daily/{today}.md", "# Setup needed\n" if gap else "engine 1.0.0\n")
+        write(ws, f"daily/{today}.md", "engine 1.0.0\n")
     assert f"Window: the last {days} days (since {today - dt.timedelta(days=days)})" in search(ws, "auto")
+
+
+def test_days_auto_skips_a_brief_that_searched_nothing(ws):
+    today = dt.date.today()
+    write(ws, f"daily/{today - dt.timedelta(days=8)}.md", "engine 1.0.0\n\n## Decisions\n")
+    write(ws, f"daily/{today - dt.timedelta(days=1)}.md", "# Setup needed\n")
+    assert "Window: the last 9 days" in search(ws, "auto")
 
 
 @pytest.mark.parametrize("days,asked", [(1, 1), (3, 7), (7, 7), (11, 14), (20, 28)])
@@ -277,3 +293,9 @@ def test_the_routine_follows_the_tool_not_the_weekday():
     assert "`python engine/tools/outcomes.py`" in step9
     assert all(x in step9 for x in ("`weekly review: due`", "`REVIEW DUE", "`CV review: due`", "`## Weekly review`"))
     assert "Friday" not in routine and "search_jobs.py --days auto" in routine
+
+
+def test_weekend_mode_runs_the_reviews_too():
+    routine = (ENGINE / "ROUTINE.md").read_text(encoding="utf-8")
+    weekend = next(x for x in routine.splitlines() if x.startswith("- **Weekend mode"))
+    assert "step 9" in weekend

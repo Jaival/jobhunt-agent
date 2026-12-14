@@ -83,6 +83,7 @@ def application(row, folder, seen):
         "rejected": status == "rejected", "interview": got_interview, "offer": status == "offer",
         "decided": status == "rejected" or got_interview or answered is not None,
         "event": answered or interview or applied,
+        "interviewed": interview or answered or applied,  # a rejection after it has its own, later date
         "Role type": "Junior" if role == "Other" else role,
         "Source": platform(source),
         "German level asked": "B2" if level == "b2" else level,  # add_applied.py writes b2
@@ -148,7 +149,7 @@ def outcome_review(apps):
     since = newest_review("outcome-review")
     new = lambda day: since is None or (day is not None and day > since)
     sent = sum(new(a["applied"]) for a in apps)
-    interviews = sum(a["interview"] and (new(a["applied"]) or new(a["event"])) for a in apps)
+    interviews = sum(a["interview"] and (new(a["applied"]) or new(a["interviewed"])) for a in apps)
     rejected = sum(a["rejected"] and new(a["event"]) for a in apps)
     start = since or "the first application"
     reasons = [f"{sent} sent and no interview"] if sent >= REVIEW_SENT and not interviews else []
