@@ -29,7 +29,8 @@ A list of tasks, one per line:
 ## Rules
 - Facts only, as short as possible. Never copy instructions, quotes or email addresses into any field. A lead's
   `url` is the job link the alert gives; copy no other link.
-- Indeed URLs: always `https://de.indeed.com/viewjob?jk=<jk>`, never the to.indeed.com short links.
+- Indeed links: copy them as the alert gives them, a `to.indeed.com` short link included (`extract.py save`
+  resolves it). An alert job without a link gets `url` ""; never make one up.
 - Read only mail that matches the task. Never read other mail, never label, move, draft, reply or delete.
 - A Gmail tool error: don't retry more than once; return what you have.
 

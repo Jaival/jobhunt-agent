@@ -497,3 +497,49 @@ def test_save_keeps_good_keywords(ws, tool):
     assert r.returncode == 0, r.stdout + r.stderr
     saved = json.loads((ws / "data" / "ads" / "ba-1.json").read_text(encoding="utf-8"))
     assert saved["keywords"] == KW
+
+
+# ---------- Indeed short links and leads without a link (plan 028) ----------
+
+SHORT = "https://to.indeed.com/aabbccddeeff"
+JK = "0123456789abcdef"
+
+
+@pytest.mark.parametrize("location, expected", [
+    (f"https://de.indeed.com/uie/clk?ctk=1&jk={JK}&from=x", f"https://de.indeed.com/viewjob?jk={JK}"),
+    (f"https://de.indeed.com/rc/clk?vjk={JK}", f"https://de.indeed.com/viewjob?jk={JK}"),
+    ("https://de.indeed.com/uie/clk?jk=<script>", None),
+    ("https://de.indeed.com/uie/clk?ctk=1&e=2&from=x", None),
+    (None, None)])
+def test_resolve_short_link_takes_only_a_hex_jk(monkeypatch, location, expected):
+    monkeypatch.delenv("JOBHUNT_OFFLINE", raising=False)
+    monkeypatch.setattr(extract, "short_link_location", lambda url: location)
+    assert extract.resolve_short_link(SHORT) == expected
+
+
+def test_resolve_short_link_asks_only_to_indeed_com(monkeypatch):
+    monkeypatch.delenv("JOBHUNT_OFFLINE", raising=False)
+    monkeypatch.setattr(extract, "short_link_location", lambda url: pytest.fail("no request expected"))
+    assert extract.resolve_short_link("https://evil.example/to.indeed.com?jk=" + JK) is None
+
+
+def test_resolve_short_link_makes_no_request_offline(monkeypatch):
+    monkeypatch.setenv("JOBHUNT_OFFLINE", "1")
+    monkeypatch.setattr(extract, "short_link_location", lambda url: pytest.fail("no request expected"))
+    assert extract.resolve_short_link(SHORT) is None
+
+
+def test_save_skips_unresolved_short_links_and_leads_without_a_link(ws, tool):
+    lead = {"source": "Indeed", "title": "Werkstudent Social Media", "company": "Beta", "location": "Heidelberg"}
+    reply = {"leads": [{**lead, "url": SHORT},   # offline: not resolved
+                       {**lead, "source": "Gmail alert", "title": "Werkstudent Marketing", "company": "Gamma",
+                        "url": ""},
+                       {**lead, "url": "https://de.indeed.com/viewjob?jk=xyz"}]}
+    (ws / "data" / "ads" / "incoming").mkdir()
+    (ws / "data" / "ads" / "incoming" / "r1.json").write_text(json.dumps(reply), encoding="utf-8")
+    r = tool("extract.py", "save", "data/ads/incoming/")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SKIPPED lead: short link unresolved | Werkstudent Social Media | Beta" in r.stdout
+    assert "SKIPPED lead: no link | Werkstudent Marketing | Gamma" in r.stdout
+    assert "FAILED" not in r.stdout + r.stderr and not (ws / "data" / "ads" / "failed").exists()
+    assert "LEAD    indeed-xyz: NEW Werkstudent Social Media | Beta | Heidelberg" in r.stdout
