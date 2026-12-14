@@ -85,6 +85,19 @@ def test_a_commit_git_cant_sign_is_reported_and_stays_staged(tool, sample):
     assert "config.yaml" in git(sample, "ls-files").splitlines()
 
 
+def test_a_signing_error_that_isnt_utf8_is_reported_too(tool, sample):
+    """gpg on a German Windows writes its umlauts in the console's code page."""
+    tool("setup_check.py", "--init")
+    gpg = sample.parent / "gpg.sh"
+    gpg.write_bytes(b"#!/bin/sh\nprintf 'Schl\\374ssel fehlt\\n' >&2\nexit 1\n")
+    gpg.chmod(0o755)
+    for key, value in (("commit.gpgsign", "true"), ("gpg.format", "openpgp"), ("gpg.program", gpg.as_posix())):
+        git(sample, "config", key, value)
+    r = tool("history.py", "commit")
+    assert r.returncode == 1 and r.stderr == ""
+    assert r.stdout.startswith("not committed: git could not sign (")
+
+
 def test_a_workspace_inside_another_repo_isnt_committed(tool, sample):
     git(sample.parent, "init", "-q")
     tool("setup_check.py", "--init")

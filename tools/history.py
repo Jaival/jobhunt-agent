@@ -30,7 +30,8 @@ IDENTITY = ["-c", "user.name=JobHunt routine", "-c", "user.email=routine@localho
 
 
 def git(root, *args, check=False):
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace")  # gpg may answer in the code page of the console
     if check and r.returncode:
         raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
     return r
