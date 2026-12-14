@@ -5,10 +5,12 @@
 is a repo keeps its .gitignore; `commit` adds the missing ignore lines to .git/info/exclude. A workspace inside
 another repo is not committed. The routine runs `commit` at the end of each run (ROUTINE.md
 step 8): it commits every change as "daily run 2026-12-14, engine v1.0.0". It never adds a remote or pushes:
-the history stays on this computer. Like setup_check.py, this doesn't import config.py.
+the history stays on this computer. When git is set to sign commits and can't (an unattended run can't enter the
+PIN), the changes stay staged and the next commit includes them. Like setup_check.py, this doesn't import config.py.
 
 Usage (from the workspace folder):
-    python engine/tools/history.py commit       commit today's changes (prints the commit, or why there is none)
+    python engine/tools/history.py commit       commit today's changes (prints the commit, or why there is none);
+                                                exit code 1 when git could not sign the commit
 """
 import argparse
 import datetime as dt
@@ -28,7 +30,8 @@ IDENTITY = ["-c", "user.name=JobHunt routine", "-c", "user.email=routine@localho
 
 
 def git(root, *args, check=False):
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace")  # gpg may answer in the code page of the console
     if check and r.returncode:
         raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
     return r
@@ -94,7 +97,12 @@ def commit(root=ROOT, today=None):
         return "nothing to commit"
     msg = f"daily run {today or dt.date.today():%Y-%m-%d}, engine v{version.version()}"
     who = [] if git(root, "config", "user.email").stdout.strip() else IDENTITY
-    git(root, *who, "commit", "-q", "-m", msg, check=True)
+    # A failed commit in a repo that signs is reported as a signing failure; git's own words follow in brackets.
+    signs = git(root, "config", "--type=bool", "commit.gpgsign").stdout.strip() == "true"
+    r = git(root, *who, "commit", "-q", "-m", msg, check=not signs)
+    if r.returncode:
+        reason = r.stderr.strip().partition("\n")[0]
+        return f"not committed: git could not sign ({reason})"
     return f"committed {git(root, 'rev-parse', '--short', 'HEAD').stdout.strip()}: {msg}"
 
 
@@ -103,8 +111,9 @@ def main():
     ap.add_argument("command", choices=["commit"])
     ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    print(commit())
-    return 0
+    line = commit()
+    print(line)
+    return 1 if line.startswith("not committed") else 0
 
 
 if __name__ == "__main__":

@@ -43,6 +43,9 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 - StepStone in the sources.md template: search pages without a ?... part, which its robots.txt disallows. The
   search is no longer narrowed to the last 7 days, IT or English ads by the URL.
 - EnglishJobs.de is off in the sources.md template: its job pages mostly can't be read (bot checks, empty pages).
+- When git is set to sign commits and can't (nobody there to enter the PIN), the daily run lists the uncommitted run
+  under "Your actions" with the command to run. The engine never turns signing off; the next run's commit includes
+  the changes anyway.
 
 ### Added
 - Job boards without an API can be listed in code instead of by a model: `search.web` in config.yaml takes search
@@ -60,6 +63,8 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   closing quotation mark, is no longer lost.
 - In Claude Code's Auto mode the readers' replies are saved by the hook too. Before, the hook found no reply there and
   the daily run had to write each one out itself.
+- `history.py commit` prints `not committed: git could not sign (...)` and ends with exit code 1 when git can't sign
+  the commit, instead of a stack trace.
 
 ### Migration
 - "update the engine" runs `extract.py repair` once, as a dry run first, and repairs after your yes.
