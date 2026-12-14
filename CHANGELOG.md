@@ -46,6 +46,15 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 - When git is set to sign commits and can't (nobody there to enter the PIN), the daily run lists the uncommitted run
   under "Your actions" with the command to run. The engine never turns signing off; the next run's commit includes
   the changes anyway.
+- The reviews follow the state, not the weekday: every run (weekends too) asks `outcomes.py` what is due. The weekly
+  review comes when the briefs of the last 7 days have none, so a missed Friday is made up at the next run. The CV
+  review comes when the last one is more than 13 days old, or after 5 rejections in 7 days that it didn't cover.
+  A new workspace gets its first reviews after a week.
+- New outcome review: after 20 applications sent without an interview, or 10 new rejections, the run writes
+  `reviews/<date>_outcome-review.md` and proposes one change under "Your actions". Nothing changes without your yes.
+- The daily search covers the days since the last full brief (3 to 14) instead of always 3, so a gap loses no ads.
+- The Arbeitsagentur search asks for 7, 14 or 28 days and drops the older ads itself. The API ignores other numbers,
+  so the old 3-day search got ads of every age and reached the page limit sooner. Expect a few more new jobs.
 
 ### Added
 - Job boards without an API can be listed in code instead of by a model: `search.web` in config.yaml takes search
@@ -54,6 +63,11 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   companies.md careers pages without an API endpoint. Both need the obscura browser (`search.obscura` when it
   isn't on PATH) and are off until you set them. New jobs go to the ad reader by their link; listing pages use no
   tokens. A page behind a bot check is reported as an error and left alone.
+- `outcomes.py` (reads only) counts what came of the sent applications: sent, rejected, interview, offer, no reply and
+  the days to an answer, for all and by role type, source, German level, ad language, score and ad age. Groups with
+  fewer than 10 answers get no rate. A line `**Change:** <date>, <sentence>` in an outcome review is measured: the
+  numbers before and after it. The next change waits until 20 applications were sent after it.
+- `search_jobs.py --days auto`: the days since the last full brief plus one, between 3 and 14.
 - `extract.py repair [--dry-run]` restores umlauts that earlier engines damaged on Windows in the saved ad extracts
   and the ledger. A row whose repaired key another row already has is listed and left alone.
 

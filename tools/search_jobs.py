@@ -18,7 +18,9 @@ reads them (extract.py).
 It does not change the ledger: after scoring, run `python engine/tools/ledger.py record`.
 
 Usage (from the JobHunt folder):
-    python engine/tools/search_jobs.py [--days 3] [--details]
+    python engine/tools/search_jobs.py [--days 3|auto] [--details]
+      --days     posted within the last N days; auto = the days since the last full brief in daily/ plus one,
+                 between 3 and 14, so a gap between runs loses no ads
       --details  also fetch the full ad text of new Arbeitsagentur jobs into data/ads/ (candidates.json is
                  written first, so a failed fetch loses no jobs; jobs whose text couldn't be fetched get detail_error)
 """
@@ -43,6 +45,7 @@ import atomic  # noqa: E402
 import extract  # noqa: E402
 import ledger  # noqa: E402
 import version  # noqa: E402
+from decisions import briefs  # noqa: E402
 from config import CFG, ConfigError  # noqa: E402
 from scope import Region, Scope, obscura_path, role_type, search_areas  # noqa: E402
 
@@ -53,6 +56,7 @@ BA_DETAIL = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/job
 # Say who we are instead of posing as a browser, so a source can see the traffic and contact the project.
 UA = {"User-Agent": f"jobhunt-agent/{version.version()} (+https://github.com/Jaival/jobhunt-agent)"}
 BA_HEADERS = {"X-API-Key": "jobboerse-jobsuche", **UA}
+BA_DAYS = (1, 7, 14, 28)  # the only values its date filter knows; with any other it returns ads of every age
 BA_SIZE, BA_PAGES = 100, 3  # results per page, pages per search (a search hitting the limit is warned about)
 ARBEITNOW = "https://www.arbeitnow.com/api/job-board-api"
 GIVE_UP = 3  # detail fetches failing in a row before the rest are skipped
@@ -87,10 +91,11 @@ def ba_search(term, where, days, status):
     """One Arbeitsagentur search, following `page` up to BA_PAGES. A search with more results than that is listed
     under status["page_limit"]; an error keeps the pages already read."""
     out = []
+    window = next((d for d in BA_DAYS if d >= days), BA_DAYS[-1])  # arbeitsagentur() drops the older ones
     for page in range(1, BA_PAGES + 1):
         try:
             r = requests.get(BA_SEARCH, headers=BA_HEADERS, timeout=30,
-                             params={"was": term, "size": BA_SIZE, "page": page, "veroeffentlichtseit": days, **where})
+                             params={"was": term, "size": BA_SIZE, "page": page, "veroeffentlichtseit": window, **where})
             r.raise_for_status()
             data = r.json()
         except Exception as e:  # keep going; report in the status line
@@ -340,16 +345,31 @@ def web(since, status):
     return [j for j in jobs.values() if not j["posted"] or j["posted"] >= since]
 
 
+def days_arg(text):
+    return text if text == "auto" else int(text)
+
+
+def auto_days(today):
+    """The search window since the newest full brief before today (a "Setup needed" brief searched nothing)."""
+    for day, path in briefs():
+        if day < today and not re.search(r"^[#*\s]*Setup needed", path.read_text(encoding="utf-8"), re.M):
+            return min(max((today - day).days + 1, 3), 14)
+    return 3
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--days", type=int, default=3, help="posted within the last N days (default 3)")
+    ap.add_argument("--days", type=days_arg, default=3,
+                    help="posted within the last N days (default 3), or auto: since the last full brief")
     ap.add_argument("--details", action="store_true")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    since = f"{dt.date.today() - dt.timedelta(days=a.days):%Y-%m-%d}"
+    days = auto_days(dt.date.today()) if a.days == "auto" else a.days
+    since = f"{dt.date.today() - dt.timedelta(days=days):%Y-%m-%d}"
+    print(f"Window: the last {days} days (since {since})")
     status = {"Arbeitsagentur": {}, "Arbeitnow": {}, "Watchlist": {}}
 
-    sources = [("Arbeitsagentur", lambda s: arbeitsagentur(since, a.days, s)),
+    sources = [("Arbeitsagentur", lambda s: arbeitsagentur(since, days, s)),
                ("Arbeitnow", lambda s: arbeitnow(since, s)),
                ("Watchlist", lambda s: watchlist(since, s))]
     if (CFG.get("search") or {}).get("web") or (CFG.get("search") or {}).get("web_careers"):

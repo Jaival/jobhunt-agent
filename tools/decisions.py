@@ -64,10 +64,15 @@ def section(text):
     return text[head.end():end.start() if end else len(text)].splitlines()
 
 
+def briefs(daily=DAILY):
+    """(date, path) of every daily brief, newest first."""
+    for f in sorted(daily.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md"), reverse=True):
+        yield dt.date.fromisoformat(f.stem), f
+
+
 def newest(today, daily=DAILY):
     """(date, lines) of the newest brief before today with a Decisions section, or None."""
-    for f in sorted(daily.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md"), reverse=True):
-        day = dt.date.fromisoformat(f.stem)
+    for day, f in briefs(daily):
         if day < today and (lines := section(f.read_text(encoding="utf-8"))) is not None:
             return day, lines
     return None
