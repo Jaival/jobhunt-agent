@@ -244,6 +244,31 @@ def test_reader_reply_hook_keeps_umlauts(tmp_path):
     assert (tmp_path / "data" / "ads" / "incoming" / "a1.json").read_text(encoding="utf-8") == reply
 
 
+def test_reader_reply_hook_reads_the_handback_in_auto_mode(tmp_path):
+    """In Auto mode a subagent ends with the SubagentHandback tool and the event has no last_assistant_message."""
+    reply = '{"extracts": [], "x": "Größe"}'
+    transcript = tmp_path / "agent-a1.jsonl"
+
+    def run(*rows, **event):
+        transcript.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        event = {"agent_type": "ad-reader", "agent_id": "a1", "agent_transcript_path": str(transcript), **event}
+        return subprocess.run([sys.executable, str(TOOLS / "hooks" / "reader_reply.py")], capture_output=True,
+                              input=json.dumps(event).encode("utf-8"), env={**os.environ, "JOBHUNT_ROOT": str(tmp_path)})
+
+    saved = tmp_path / "data" / "ads" / "incoming" / "a1.json"
+    prompt = {"type": "user", "message": {"role": "user", "content": 'An ad that says "SubagentHandback"'}}
+    end = {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "SubagentHandback", "input": {"message": reply}}]}}
+    result = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1"}]}}
+    r = run(prompt)
+    assert r.returncode == 0 and r.stderr == b"" and not saved.exists()   # no reply anywhere: the routine writes it
+    assert run(prompt, end, result, agent_type="tailor").returncode == 0 and not saved.exists()
+    r = run(prompt, end, result)
+    assert r.returncode == 0 and r.stderr == b"" and saved.read_text(encoding="utf-8") == reply
+    assert run(prompt, end, result, last_assistant_message="{}").returncode == 0
+    assert saved.read_text(encoding="utf-8") == "{}"      # a text reply wins
+
+
 def damaged(value):
     """value as the reader-reply hook stored it on Windows before it read UTF-8."""
     if isinstance(value, str):
