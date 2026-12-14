@@ -24,6 +24,7 @@ def test_init_starts_the_history_once(tool, sample):
 
 def test_commit_records_the_run_and_never_pushes(tool, sample):
     tool("setup_check.py", "--init")
+    git(sample, "config", "commit.gpgsign", "false")   # this computer may sign commits with a PIN
     for name in ("engine/x.txt", "backups/2026-11-01/x.txt", "daily/2026-11-01.md", "cv/~$Draft.docx"):
         (sample / name).parent.mkdir(parents=True, exist_ok=True)
         (sample / name).write_text("x", encoding="utf-8")
@@ -52,6 +53,7 @@ def test_a_repo_the_user_already_had_gets_the_ignore_lines_in_info_exclude(tmp_p
     (ws / "backups" / "2026-01-01").mkdir(parents=True)
     (ws / "data").mkdir()
     history.git(ws, "init", "-q")                      # the user's own repo, with their own .gitignore
+    history.git(ws, "config", "commit.gpgsign", "false")
     (ws / ".gitignore").write_text("*.tmp\n", encoding="utf-8")
     (ws / "engine" / "x.py").write_text("x", encoding="utf-8")
     (ws / "backups" / "2026-01-01" / "cv.docx").write_text("x", encoding="utf-8")
@@ -67,6 +69,20 @@ def test_a_repo_the_user_already_had_gets_the_ignore_lines_in_info_exclude(tmp_p
     (ws / "daily.md").write_text("brief 2", encoding="utf-8")
     history.commit(ws)
     assert (ws / ".git" / "info" / "exclude").read_text(encoding="utf-8") == exclude   # written once
+
+
+def test_a_commit_git_cant_sign_is_reported_and_stays_staged(tool, sample):
+    tool("setup_check.py", "--init")
+    for key, value in (("commit.gpgsign", "true"), ("gpg.format", "openpgp"), ("gpg.program", "false")):
+        git(sample, "config", key, value)               # `false` ends with an error, as gpg does without its PIN
+    r = tool("history.py", "commit")
+    assert r.returncode == 1
+    assert r.stdout.startswith("not committed: git could not sign (error: gpg failed to sign the data")
+    assert len(r.stdout.splitlines()) == 1 and r.stderr == ""
+    assert "config.yaml" in git(sample, "diff", "--cached", "--name-only").splitlines()
+    git(sample, "config", "commit.gpgsign", "false")    # the candidate, or the next run, commits the same changes
+    assert tool("history.py", "commit").stdout.startswith("committed ")
+    assert "config.yaml" in git(sample, "ls-files").splitlines()
 
 
 def test_a_workspace_inside_another_repo_isnt_committed(tool, sample):
@@ -99,3 +115,9 @@ def test_setup_check_warns_inside_another_repo(tool, sample):
 def test_routine_commits_at_the_end():
     routine = (ENGINE / "ROUTINE.md").read_text(encoding="utf-8")
     assert routine.index("python engine/tools/history.py commit") > routine.index("8. Write daily/<today>.md")
+
+
+def test_routine_reports_a_run_git_couldnt_sign():
+    routine = (ENGINE / "ROUTINE.md").read_text(encoding="utf-8")
+    end = routine[routine.index("Then run `python engine/tools/history.py commit`"):]
+    assert "`not committed: ...`" in end and '"Your actions"' in end

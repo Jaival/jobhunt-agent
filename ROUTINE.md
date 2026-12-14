@@ -119,6 +119,6 @@ Weekend briefs: decisions, summary, scored jobs (top half), your actions, and so
 - The pattern review from playbook H (funnel, send rate, score vs outcome, top blockers).
 - Every second Friday, that is when reviews/ has no file from the last 13 days (or after 5+ rejections in a week): the master CV review from playbook I, saved in reviews/; link it in the brief and list its open questions under "Your actions".
 
-Then run `python engine/tools/history.py commit`: it commits the run's changes to the workspace history ("daily run <today>, engine v<version>"; never pushed), so it runs after the brief is written. Do not edit the brief after it.
+Then run `python engine/tools/history.py commit`: it commits the run's changes to the workspace history ("daily run <today>, engine v<version>"; never pushed), so it runs after the brief is written. Do not edit the brief after it, with one exception: when it prints `not committed: ...` (git signs commits here and nobody could enter the PIN), add that line to today's brief under "Your actions" with the command the candidate runs in the workspace folder: `python engine/tools/history.py commit`. Don't run it again yourself and don't change git's signing settings; the next run's commit includes these changes anyway.
 
 Finish by replying with a 3-line summary, the path of today's brief and the line history.py printed.
