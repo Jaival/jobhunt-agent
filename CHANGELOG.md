@@ -79,6 +79,13 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   the daily run had to write each one out itself.
 - `history.py commit` prints `not committed: git could not sign (...)` and ends with exit code 1 when git can't sign
   the commit, instead of a stack trace.
+- In the Claude app the guard no longer blocks the mail reader's Gmail searches. The app names the Gmail connector by
+  an id (`mcp__7d0bd227-...__search_threads`), and the guard looked for "gmail" in the name, so no mail was read.
+- The guard no longer blocks a tailor's `cat > job.md <<EOF` when the text names `engine/tools` in a `$(...)` and
+  contains a word like "M.Sc." (read as the PowerShell command `sc`). When the line is only
+  `cat > <file>.md|.txt|.csv|.json <<EOF` (or `<<'EOF'`), the heredoc's text is no longer checked as a command;
+  its `$(...)` and backticks still are. Any other heredoc is checked as code, as before. A variable set from `$(...)` is no longer
+  replaced by a cut-off part of it.
 
 ### Migration
 - "update the engine" runs `extract.py repair` once, as a dry run first, and repairs after your yes.
