@@ -9,7 +9,9 @@ returns before the routine relies on it: the schema, and no link, email address 
 except url.
 
 API ads: search_jobs.py writes their text to data/ads/<id>.txt; extracts go to data/ads/<id>.json and
-candidates.json records them (`extract`, or `read_error` when the reader couldn't read the ad).
+candidates.json records them (`extract`, or `read_error` when the reader couldn't read the ad). These ads need no
+page visit, so `read` extracts them with headless `claude -p` calls that have no tools, on a small model
+(READ_MODEL). An ad it can't extract stays pending, and the ad-reader subagent gets it.
 
 The tasks handed out today (`pending`, `add`) are kept in data/ads/tasks.json: a reply may save an extract or
 mark an ad unreadable or gone only for a job it was asked about, so an injected page can't hide other jobs.
@@ -35,7 +37,7 @@ Usage (from the workspace folder):
         write an ATS endpoint found by hand into the company's companies.md row (Personio, Ashby, Greenhouse or
         Lever API form only)
     python engine/tools/extract.py read [<id> ...] [--model M]
-        fallback without the subagent: reads the pending ad files with a headless `claude -p` call (no tools)
+        extracts the pending ad files, several at a time; the ads it couldn't extract stay in `pending`
     python engine/tools/extract.py attach <id> applications/<folder>   copy the extract and ad text (ad.json, ad.txt)
     python engine/tools/extract.py check <file.json | folder> [...]  exit 0 when every extract is valid
     python engine/tools/extract.py repair [--dry-run]
@@ -43,6 +45,8 @@ Usage (from the workspace folder):
         "Ã¼"), in data/ads/, applications/**/ad.json and the ledger; safe to run again
 """
 import argparse
+import collections
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -98,6 +102,8 @@ ATS_FORMS = {"Personio": re.compile(r"https://[a-z0-9-]+\.jobs\.personio\.(?:de|
              "Greenhouse": re.compile(r"https://boards-api\.greenhouse\.io/v1/boards/[\w.-]+/jobs(?:\?content=true)?", re.I),
              "Lever": re.compile(r"https://api(?:\.eu)?\.lever\.co/v0/postings/[\w.-]+(?:\?mode=json)?", re.I)}
 RECHECK_DAYS = 30
+READ_MODEL = "haiku"
+READ_JOBS = 8  # `claude -p` calls at a time
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 UNREADABLE = {"type": "object", "additionalProperties": False, "required": ["id", "url", "reason"],
               "properties": {"id": {"type": "string", "maxLength": 500}, "url": {"type": "string", "maxLength": 500},
@@ -515,7 +521,7 @@ def add_lead(lead, cands):
     return f"LEAD    {job_id}: {'SEEN' if hit else 'NEW'} {lead['title']} | {lead['company']} | {lead['location']}"
 
 
-# ---------- the fallback reader ----------
+# ---------- the reader for ad files ----------
 
 def claude_json(system, user, schema, model=None):
     """One headless `claude -p` call with no tools and no MCP servers: (structured output, model name, cost)."""
@@ -525,7 +531,7 @@ def claude_json(system, user, schema, model=None):
         cmd = ["claude", "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
                "--no-session-persistence", "--json-schema", json.dumps(schema),
                "--system-prompt-file", str(prompt_file)] + (["--model", model] if model else [])
-        r = subprocess.run(cmd, input=user, capture_output=True, text=True, encoding="utf-8", cwd=tmp, timeout=600)
+        r = subprocess.run(cmd, input=user, capture_output=True, text=True, encoding="utf-8", cwd=tmp, timeout=300)
     try:
         out = json.loads(r.stdout)
     except json.JSONDecodeError:
@@ -548,7 +554,7 @@ def reader_prompt():
 
 
 def read_text(job, text, model=None):
-    """Extract one ad from its text with the fallback reader: (extract, model, cost)."""
+    """Extract one ad from its text: (extract, model, cost)."""
     user = (f"read {job['id']} | the text below | {job['title']} | {job['company']} | {job['url']}\n"
             f"Location from the listing: {job.get('location') or 'not given'}\n\nAd text:\n\n{text}")
     return claude_json(reader_prompt(), user, SCHEMA, model)
@@ -687,26 +693,36 @@ def cmd_read(a):
     cands = load_candidates()
     todo = [j for j in (pending(cands) if not a.ids else [j for j in cands["jobs"] if j["id"] in a.ids])
             if (ads_dir() / f"{file_stem(j['id'])}.txt").exists()]
-    bad, cost, models = 0, 0.0, set()
-    for j in todo:
-        text = (ads_dir() / f"{file_stem(j['id'])}.txt").read_text(encoding="utf-8")
+    failed, cost, models = collections.Counter(), 0.0, set()
+
+    def one(j):
         try:
-            ext, model, call_cost = read_text(j, text, a.model)
+            return read_text(j, (ads_dir() / f"{file_stem(j['id'])}.txt").read_text(encoding="utf-8"), a.model)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            return e
+
+    with concurrent.futures.ThreadPoolExecutor(READ_JOBS) as pool:
+        for j, answer in zip(todo, pool.map(one, todo)):
+            if isinstance(answer, Exception):  # often the same for all: no claude command, a usage limit
+                failed[f"{type(answer).__name__}: {answer}"[:300]] += 1
+                continue
+            ext, model, call_cost = answer
             cost += call_cost
             models.add(model)
             ext = clean(ext)
-        except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
-            bad += 1
-            print(f"FAILED  {j['id']}: {e}")
-            continue
-        ext.update(id=j["id"], url=j["url"])
-        ext = keep_good_keywords(ext)
-        found = problems(ext)
-        bad += bool(found)
-        print(store(ext, cands) if not found else "\n".join([f"FAILED  {j['id']}"] + [f"  {x}" for x in found]))
+            ext.update(id=j["id"], url=j["url"])
+            ext = keep_good_keywords(ext)
+            found = problems(ext)
+            if found:
+                failed["the extract broke the format: " + "; ".join(found[:3])] += 1
+            else:
+                print(store(ext, cands))
     write_candidates(cands)
-    print(f"{len(todo)} ad file(s) read" + (f" ({', '.join(sorted(models))}, ${cost:.2f})" if models else ""))
-    return 1 if bad else 0
+    for why, n in failed.items():
+        print(f"FAILED  {n} ad(s), the ad reader gets them (extract.py pending): {why}")
+    print(f"{len(todo) - failed.total()} of {len(todo)} ad file(s) read"
+          + (f" ({', '.join(sorted(models))}, ${cost:.2f})" if models else ""))
+    return 1 if failed else 0
 
 
 def shown(job, ad, asked=False):
@@ -865,7 +881,7 @@ def main():
     s.add_argument("reply")
     r = sub.add_parser("read")
     r.add_argument("ids", nargs="*")
-    r.add_argument("--model")
+    r.add_argument("--model", default=READ_MODEL)
     sh = sub.add_parser("show")
     sh.add_argument("ids", nargs="*")
     t = sub.add_parser("attach")

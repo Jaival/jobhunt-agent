@@ -13,6 +13,11 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 ## [Unreleased]
 
 ### Behaviour changes
+- The daily run has the saved API ads (Arbeitsagentur, Arbeitnow, watchlist companies) read by `extract.py read`:
+  headless `claude -p` calls without tools, 8 at a time, on Haiku. Before, the ad-reader subagent read them on Sonnet. It still
+  reads pages and Indeed jobs, and every ad that `read` couldn't extract (no `claude` command on PATH, a usage limit).
+  `extract.py read --model sonnet` reads them on Sonnet as before. The comparison is in
+  docs/research/haiku-reader-2026-12-23.md.
 - The readers' replies stay out of the daily run's own session: the reader-reply hook saves each one and the session
   gets the word "saved". The run then reads the jobs with the new `extract.py show`, which prints what scoring needs
   in about a fifth of the size. The hook now also runs on the SubagentHandback tool (Auto mode); "update the engine"
@@ -81,6 +86,7 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 - Playbook section F's heading no longer refers to an earlier follow-up rule.
 
 ### Added
+- `eval_run.py run --reader-model`: another model for reading the ads than for judging them.
 - Job boards without an API can be listed in code instead of by a model: `search.web` in config.yaml takes search
   pages of StepStone (without a query string that its robots.txt disallows), GermanTechJobs and Stellenwerk, and
   `search.web_careers: true` adds the
