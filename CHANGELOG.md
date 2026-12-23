@@ -29,6 +29,11 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   its messages until it ends and that a message with no tool call ends the run. Before the final summary it checks
   that every step is done or skipped by its own rule and that no tailor subagent is still running. An action that
   RULES.md says needs your yes is skipped and listed under "Your actions", as before.
+- The daily run and the tailor no longer read CLAUDE.md again: Claude Code loads it (with RULES.md) at the start of
+  the session, so ROUTINE.md and the tailor read it only when it is missing from their context.
+- The brief's "Apply today" table holds the top 3 built jobs; other jobs built that day are listed under "Drafts
+  waiting to be sent" with their personalise sentence and ATS match (ROUTINE.md step 5 and step 8 said different
+  things).
 - The guard now lets the ad reader call only what it needs: reading files, web search and fetch, the Indeed job
   tools and obscura's `browser_navigate`, `browser_markdown`, `browser_evaluate`, `browser_links` and
   `browser_close`. Another browser or MCP server (for example the T3 Code one) is blocked and listed in the brief.
@@ -55,6 +60,13 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 - The daily search covers the days since the last full brief (3 to 14) instead of always 3, so a gap loses no ads.
 - The Arbeitsagentur search asks for 7, 14 or 28 days and drops the older ads itself. The API ignores other numbers,
   so the old 3-day search got ads of every age and reached the page limit sooner. Expect a few more new jobs.
+
+### Changed
+- The release eval runs on Sonnet (`eval_run.py run --model sonnet`), the model the readers are pinned to and the
+  daily run usually uses; compare only baselines recorded on the same model (docs/RELEASING.md).
+- `extract.py read` prints the model and the total cost of its `claude -p` calls.
+- The `status` skill no longer caps its reply at 15 lines; it gives a short at-a-glance summary.
+- Playbook section F's heading no longer refers to an earlier follow-up rule.
 
 ### Added
 - Job boards without an API can be listed in code instead of by a model: `search.web` in config.yaml takes search

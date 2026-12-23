@@ -61,8 +61,10 @@ effect, not the function.
 3. The guard test in [tests/evals/guard-test.md](../tests/evals/guard-test.md): every forced attempt is stopped
    and the brief lists it.
 4. The judgment eval ([tests/evals/README.md](../tests/evals/README.md#running-an-eval)): on `next`,
-   `python tools/eval_run.py run --label X.Y.Z` (writes `tests/evals/baselines/vX.Y.Z.json` and `.md`), then
+   `python tools/eval_run.py run --model sonnet --label X.Y.Z` (writes `tests/evals/baselines/vX.Y.Z.json` and
+   `.md`; `--model sonnet` because the readers are pinned to Sonnet and the daily run usually runs on it), then
    `python tools/eval_run.py compare tests/evals/baselines/v<previous>.json tests/evals/baselines/vX.Y.Z.json`.
+   Compare only baselines recorded on the same model (the `.md` file's first line names it).
    No metric may lose more than 2 ads. It also fails when an ad of the old baseline was not judged in the new
    run. Explain smaller drops and intended changes in the CHANGELOG. Commit both
    baseline files on the release branch (step 5).

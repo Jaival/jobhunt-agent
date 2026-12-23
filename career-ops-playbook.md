@@ -66,7 +66,7 @@ For every tailored job with score >= 70, create `outreach.md` in its folder:
 4. No "I'm passionate about", no phone number, no corporate filler. Write in English unless the contact clearly posts only in German (then keep it short and simple if my German is basic).
 5. Note the contact's name, role, the URL where I found them, and the contact type. I send the note myself after I've applied.
 
-## F. Follow-up cadence (replaces the single 14-day follow-up)
+## F. Follow-up cadence
 Use the tracker (Status "Applied", Applied On, Response Date, Notes) and the files in follow-ups/:
 - First follow-up: 7 days after Applied On, if Response Date is empty.
 - Second follow-up: 7 days after the first, with a new angle (a relevant project update, e.g. a step in a current learning project, or a short point about the team's stack). Shorter than the first.
