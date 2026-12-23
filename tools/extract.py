@@ -718,6 +718,7 @@ def shown(job, ad, asked=False):
         return f"OTHER   {job['id']} | {job['title']} | {job['company']}"
     low, high = ad["hours_per_week"]["min"], ad["hours_per_week"]["max"]
     hours = "-".join(f"{h:g}" for h in dict.fromkeys(h for h in (low, high) if h is not None))
+    place = ad["location"] or (f"{job['location']} (from the listing)" if job.get("location") else "no location in the ad")
     facts = [ad["role_type"], f"ad in {ad['language']}", f"German {ad['german_required']}",
              f"{hours} h/week" if hours else "hours not stated", f"start {ad['start'] or 'not stated'}",
              f"{ad['duration_months']:g} months" if ad["duration_months"] else "duration not stated",
@@ -727,7 +728,7 @@ def shown(job, ad, asked=False):
              *([f"{len(ad['injection_text'])} injection attempt(s)"] if ad["injection_text"] else [])]
     lines = [f"JOB     {job['id']} | {ad['title']} | {ad['company']}",
              f"  {job['url']}",
-             f"  {ad['location'] or 'no location in the ad'} (remote: {ad['remote']}), posted {job.get('posted') or '?'}"
+             f"  {place}, remote: {ad['remote']}, posted {job.get('posted') or '?'}"
              + (", location_check" if job.get("location_check") else ""),
              "  " + ", ".join(facts)]
     for level in ("critical", "high", "meaningful", "preferred"):

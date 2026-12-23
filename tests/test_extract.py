@@ -310,10 +310,12 @@ def test_show_prints_what_scoring_needs(ws, tool):
     (ws / "data" / "candidates.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
     for i, change in ((1, {}), (2, {"closed": True, "closed_evidence": "Position filled"}), (3, {"role_type": "Other"}),
                       (4, {})):   # 4 is in the ledger, 5 has no extract
+        change = {"location": "", **change}
         (ads / f"ba-{i}.json").write_text(json.dumps({**GOOD, "id": f"ba-{i}", "url": jobs[i - 1]["url"], **change}),
                                           encoding="utf-8")
     out = tool("extract.py", "show").stdout
     assert out.startswith("JOB     ba-1 | ") and "https://acme.example/jobs/1" in out and "posted 2026-12-01" in out
+    assert "Mannheim (from the listing), remote: " in out
     assert f"German {GOOD['german_required']}" in out
     assert all(r["requirement"] in out for r in GOOD["requirements"]) and all(t in out for t in GOOD["tasks"])
     assert "CLOSED  ba-2 | Job 2 | Acme GmbH | Position filled\nOTHER   ba-3 | Job 3 | Acme GmbH\n" in out
