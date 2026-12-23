@@ -524,14 +524,16 @@ def add_lead(lead, cands):
 # ---------- the reader for ad files ----------
 
 def claude_json(system, user, schema, model=None):
-    """One headless `claude -p` call with no tools and no MCP servers: (structured output, model name, cost)."""
+    """One headless `claude -p` call with no tools and no MCP servers, also not the account's claude.ai connectors
+    (Gmail, Indeed): (structured output, model name, cost)."""
     with tempfile.TemporaryDirectory() as tmp:  # an empty cwd: no project CLAUDE.md or settings
         prompt_file = Path(tmp) / "system.md"
         prompt_file.write_text(system, encoding="utf-8")
         cmd = ["claude", "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
                "--no-session-persistence", "--json-schema", json.dumps(schema),
                "--system-prompt-file", str(prompt_file)] + (["--model", model] if model else [])
-        r = subprocess.run(cmd, input=user, capture_output=True, text=True, encoding="utf-8", cwd=tmp, timeout=300)
+        r = subprocess.run(cmd, input=user, capture_output=True, text=True, encoding="utf-8", cwd=tmp, timeout=300,
+                           env={**os.environ, "ENABLE_CLAUDEAI_MCP_SERVERS": "false"})
     try:
         out = json.loads(r.stdout)
     except json.JSONDecodeError:
@@ -554,10 +556,13 @@ def reader_prompt():
 
 
 def read_text(job, text, model=None):
-    """Extract one ad from its text: (extract, model, cost)."""
+    """Extract one ad from its text: (extract, model, cost). The caller checks the extract with problems()."""
     user = (f"read {job['id']} | the text below | {job['title']} | {job['company']} | {job['url']}\n"
             f"Location from the listing: {job.get('location') or 'not given'}\n\nAd text:\n\n{text}")
-    return claude_json(reader_prompt(), user, SCHEMA, model)
+    ext, used, cost = claude_json(reader_prompt(), user, SCHEMA, model)
+    ext = clean(ext)
+    ext.update(id=job["id"], url=job["url"])
+    return keep_good_keywords(ext), used, cost
 
 
 # ---------- commands ----------
@@ -709,9 +714,6 @@ def cmd_read(a):
             ext, model, call_cost = answer
             cost += call_cost
             models.add(model)
-            ext = clean(ext)
-            ext.update(id=j["id"], url=j["url"])
-            ext = keep_good_keywords(ext)
             found = problems(ext)
             if found:
                 failed["the extract broke the format: " + "; ".join(found[:3])] += 1

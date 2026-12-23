@@ -195,7 +195,6 @@ def cmd_run(a):
     def one(ad):
         try:
             ext, reader, read_cost = extract.read_text(job_of(ad), ad["text"], a.reader_model or a.model)
-            ext.update(id=ad["id"], url=ad["url"])
             if extract.problems(ext):
                 raise ValueError("invalid extract: " + "; ".join(extract.problems(ext)[:3]))
             got, model, cost = ask(system, user_prompt(ad, ext), a.model)

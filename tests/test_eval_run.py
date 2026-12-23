@@ -119,7 +119,8 @@ def test_run_writes_both_files(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(eval_run, "BASELINES", tmp_path)
     answer = {**judgment(), "subscores": dict.fromkeys(eval_run.score.CRITERIA, 5)}
     monkeypatch.setattr(eval_run, "ask", lambda system, user, model: (answer, "claude-test", 0.01))
-    monkeypatch.setattr(eval_run.extract, "read_text", lambda job, text, model: (dict(GOOD), f"claude-{model}", 0.02))
+    monkeypatch.setattr(eval_run.extract, "claude_json",
+                        lambda system, user, schema, model: (dict(GOOD), f"claude-{model}", 0.02))
     args = eval_run.argparse.Namespace(only="01,02", model="big", reader_model="small", label="9.9.9", jobs=2)
     assert eval_run.cmd_run(args) == 0
     data = json.loads((tmp_path / "v9.9.9.json").read_text(encoding="utf-8"))

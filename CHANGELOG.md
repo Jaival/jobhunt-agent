@@ -79,8 +79,9 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   so the old 3-day search got ads of every age and reached the page limit sooner. Expect a few more new jobs.
 
 ### Changed
-- The release eval runs on Sonnet (`eval_run.py run --model sonnet`), the model the readers are pinned to and the
-  daily run usually uses; compare only baselines recorded on the same model (docs/RELEASING.md).
+- The release eval judges on Sonnet, the model the daily run usually uses, and reads the ads on Haiku
+  (`eval_run.py run --model sonnet --reader-model haiku`); compare only baselines recorded on the same models
+  (docs/RELEASING.md).
 - `extract.py read` prints the model and the total cost of its `claude -p` calls.
 - The `status` skill no longer caps its reply at 15 lines; it gives a short at-a-glance summary.
 - Playbook section F's heading no longer refers to an earlier follow-up rule.
