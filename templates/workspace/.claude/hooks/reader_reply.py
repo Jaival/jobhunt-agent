@@ -1,4 +1,5 @@
-"""Starts the engine's reader-reply hook (engine/tools/hooks/reader_reply.py) for Claude Code's SubagentStop hook.
+"""Starts the engine's reader-reply hook (engine/tools/hooks/reader_reply.py) for Claude Code's SubagentStop
+and SubagentHandback hooks.
 
 Installed by engine/tools/setup_check.py --init. It does nothing when the engine has no such hook (an older engine
 after a rollback); the routine then writes the ad reader's reply itself.

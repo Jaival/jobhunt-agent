@@ -13,6 +13,11 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 ## [Unreleased]
 
 ### Behaviour changes
+- The readers' replies stay out of the daily run's own session: the reader-reply hook saves each one and the session
+  gets the word "saved". The run then reads the jobs with the new `extract.py show`, which prints what scoring needs
+  in about a fifth of the size. The hook now also runs on the SubagentHandback tool (Auto mode); "update the engine"
+  adds that entry to `.claude/settings.json`. Without the entry, or when a reply can't be saved, the session gets the
+  whole reply as before.
 - A job that a run didn't read (its page was blocked, or the run never got to it) comes back in the next run, also
   when it came from a job alert, Indeed or a listing page. Before, only API jobs still inside the search window came
   back; the others were lost, although the brief said the next run would try them. After a second run without a
@@ -91,6 +96,7 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   and the ledger. A row whose repaired key another row already has is listed and left alone.
 
 ### Fixed
+- In Auto mode a closing text after the ad reader's report is no longer saved in place of the report.
 - On Windows, umlauts and other special characters in the readers' replies are stored correctly (before: "Ã¼" for
   "ü"), so titles, keywords and ledger matches of German ads are right. A reply with certain characters, such as a
   closing quotation mark, is no longer lost.

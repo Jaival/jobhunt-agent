@@ -90,6 +90,19 @@ def test_install_merges_and_is_idempotent(tmp_path):
     assert permissions.missing(tmp_path, {"master_cv": "cv/Me_CV.docx"}) == []
 
 
+def test_install_adds_the_handback_hook_to_older_settings(tmp_path):
+    """Settings from an older engine have the guard and the SubagentStop entry only."""
+    permissions.install(tmp_path)
+    settings = tmp_path / ".claude" / "settings.json"
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    guard, handback = data["hooks"]["PreToolUse"]
+    assert handback["matcher"] == "SubagentHandback" and "reader_reply.py" in handback["hooks"][0]["command"]
+    data["hooks"]["PreToolUse"] = [guard]
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    assert len(permissions.install(tmp_path)) == 1
+    assert json.loads(settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"] == [guard, handback]
+
+
 def test_install_removes_a_deny_for_agent_with_a_backup(tmp_path):
     (tmp_path / ".claude").mkdir()
     settings = tmp_path / ".claude" / "settings.json"
@@ -187,7 +200,7 @@ def test_merge_updates_the_matcher_of_an_existing_hook(tmp_path):
     old["hooks"]["PreToolUse"][0]["matcher"] = "Bash|Write"
     merged, added = permissions.merge(old, want)
     assert merged["hooks"]["PreToolUse"][0]["matcher"] == want["hooks"]["PreToolUse"][0]["matcher"]
-    assert len(merged["hooks"]["PreToolUse"]) == 1
+    assert len(merged["hooks"]["PreToolUse"]) == len(want["hooks"]["PreToolUse"])
     assert any(a.startswith("matcher PreToolUse") for a in added)
     assert permissions.merge(merged, want)[1] == []
 
