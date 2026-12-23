@@ -18,6 +18,8 @@ What it blocks (docs/spike-scheduled-tasks.md, "Browser and network policy"):
 - browser scripts that make network calls (fetch, XMLHttpRequest, sendBeacon, WebSocket, ...);
 - writes to its own files (data/guard.json, data/guard.log), so a run can't hide its blocks;
 - `git push` and `git remote add / set-url / rename` from Bash or PowerShell: the workspace history is never pushed;
+- a script file that does one of these things: the text of the file in `python x.py`, `bash x.sh` or `./x.sh` gets the
+  same checks as the command (the scripts in engine/ and .claude/ don't: a run can't change them);
 - a URL with a backslash before its path (`https://a.example\\@b.example/`: two programs may read two hosts);
 - a WebSearch query that holds the candidate's name, email or phone number;
 - a reader using a tool it doesn't need: the ad reader anything but reading files, web search / fetch, the Indeed
@@ -34,20 +36,24 @@ Limits: plain words in a URL (`?cv=SAP+FI+5+years`) can't be told from a search 
 personal markers pass, as does text encoded in a way it doesn't try (reversed, ciphered, split over several
 parameters). A bare first name or common last name isn't a marker. It reads Bash as text, not as a shell would:
 it follows cd / pushd / Set-Location and plain variable assignments, and blocks a write after a cd it can't follow
-and a curl / wget whose URL it can't read. Generated code or an encoded command get past it, and so can a page told
+and a curl / wget whose URL it can't read. Of a script file it reads the text, not the modules it imports or a URL it
+puts together or reads from a file. Generated code or an encoded command get past it, and so can a page told
 something by which URL is opened. The permission rules are the main
 control; this is defence in depth. It never blocks because of its own error: a crash lets the call through and is
 logged. `--status` lists such errors.
 """
+import ast
 import base64
 import binascii
 import datetime as dt
+import functools
 import ipaddress
 import json
 import os
 import re
 import shlex
 import sys
+import warnings
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -78,8 +84,9 @@ NETWORK_JS = re.compile(r"\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|Event
                         r"window\.open|\blocation(\.href)?\s*=(?!=)|\.(src|href|action)\s*=(?!=)|"
                         r"\.(?:submit|requestSubmit)\s*\(")
 FETCHERS = re.compile(r"(?<![\w-])(curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)(?:\.exe)?(?![\w-])", re.I)
-PY_HTTP = re.compile(r"\b(requests|urllib|httpx|http\.client|aiohttp|urlopen)\b")
+PY_HTTP = re.compile(r"\b(requests|urllib|httpx|http\.client|aiohttp|urlopen)\b|\bfetch\s*\(|\bhttps?\.(get|request)\(")
 INLINE_CODE = re.compile(r"python3?(\.exe)?\s+-c|<<|-Command|\bnode\s+-e")
+URL = re.compile(r"https?://[^\s'\"<>`|;)]+")
 BARE = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?", re.I)   # host[/path] without a scheme
 # Options of curl / wget / Invoke-WebRequest that take a value (skipped when looking for the target host).
 SHORT_ARGS = {"-o", "-O", "-w", "-A", "-H", "-d", "-X", "-m", "-e", "-u", "-b", "-c", "-D", "-T", "-F", "-r", "-U",
@@ -92,6 +99,21 @@ LONG_ARGS = {"--output", "--write-out", "--user-agent", "--header", "--data", "-
 REDIRECT_LOOKUP = re.compile(r"-o\s+(/dev/null|NUL)\b|(?<!\S)(-I|--head|-\w*I)(?!\S)")
 SENDS_DATA = re.compile(r"(?<!\S)(-d|--data\S*|-F|--form\S*|-T|--upload-file|--json|-X\s*(POST|PUT|PATCH))(?!\S)")
 COPY_CMDS = {"cp", "copy", "copy-item", "cpi", "xcopy", "robocopy", "ln", "unzip", "tar"}
+# A word that runs the file named after it, one that does so only where a command starts (`grep . x.json` doesn't), and
+# the options that take code instead.
+RUNNER = re.compile(r"(?:.*/)?(?:(python[\d.]*|py|(node))|bash|sh|zsh|pwsh|powershell)(?:\.exe)?", re.I)
+PREFIX = re.compile(r"source|nohup|exec|env|sudo|command|time|do|then|else|[.&]")
+CODE_OPTION = re.compile(r"-[a-z]*c|-m|-e|-p|--eval|-command", re.I)    # what follows is code, no script comes after it
+SHEBANG = re.compile(rb"#!.*\b(python|node)|#!")
+SUFFIXES = {".py": "python", ".js": "node", ".mjs": "node", ".sh": "shell", ".bash": "shell", ".ps1": "shell"}
+MAX_SCRIPT = 100_000     # bytes; the hook has 15 seconds (.claude/settings.json), then the call goes through
+# What a Python script calls to write (a method of the path, a function that gets it), to run a command, and the
+# modules that open connections (urllib.parse doesn't).
+PATH_WRITES = {"write_text", "write_bytes", "unlink", "touch", "rmdir", "mkdir"}
+FILE_WRITES = {"remove", "unlink", "rename", "replace", "rmdir", "move", "rmtree", "copy", "copy2", "copyfile", "copytree"}
+RUNS_COMMAND = {"run", "call", "check_call", "check_output", "Popen", "system", "popen", "getoutput", "getstatusoutput"}
+HTTP_MODULE = re.compile(r"(?!urllib\.(?:parse|error)\b)(requests|urllib3?|httpx|http|aiohttp)(\..+)?")
+RAW_NETWORK = re.compile(r"(socket|smtplib|ftplib|http\.client|xmlrpc\.client)(\..+)?")    # a host, no URL to check
 RUNS_TOOL = re.compile(r"\s*python3?(\.exe)?\s+(\S*[/\\])?engine[/\\]tools[/\\]")
 # A tool call holding one of these runs more than the tool (a substitution, a second line), so it gets the checks.
 RUNS_MORE = re.compile(r"\n|\$\(|`|[<>]\(")
@@ -118,7 +140,9 @@ SH_VAR = re.compile(r"""(?:^|(?<=[\s;&|(]))(?:(?:export|local|readonly|declare(?
 PS_VAR = re.compile(r"""\$(?:env:)?([A-Za-z_]\w*)\s*=\s*(@'.*?'@|@".*?"@|'[^']*'|"[^"]*"|[^\s;|]+)""", re.S)
 VAR_USE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$(?:env:)?([A-Za-z_]\w*)")
 WRITE_CODE = re.compile(r"open\([^)]*,\s*['\"][^'\"]*[wax+]|write_text|write_bytes|\.unlink|rmtree|os\.remove|"
-                        r"os\.rename|os\.replace|shutil\.(copy|move)|\.save\(|WriteAllText|\.touch\(")
+                        r"os\.rename|os\.replace|shutil\.(copy|move)|\.save\(|WriteAllText|\.touch\(|"
+                        r"\b(?:write|append|copy)File(?:Sync)?\(|\b(?:rename|unlink|rm|rmdir|truncate)(?:Sync)?\(|"
+                        r"\bwriteSync\(|createWriteStream\(")
 ENCODED = re.compile(r"^(?:[0-9a-f]{64,}|[A-Za-z0-9+/_=-]{64,})$")
 SLUG = re.compile(r"[A-Za-z0-9]{1,40}(?:[-_]+[A-Za-z0-9]{1,40})+")   # words and ids joined by hyphens (German: long)
 UUID = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", re.I)
@@ -151,9 +175,9 @@ def config():
 
 
 def protected(cfg):
-    """Workspace paths (resolved) that tool calls must not write: engine/, .claude/, the guard's own heartbeat and
-    log, the master files."""
-    paths = [ROOT / "engine", ROOT / ".claude", HEARTBEAT, LOG]
+    """Workspace paths (resolved) that tool calls must not write: engine/, engine-new/ (the next engine: an update runs
+    its tools), .claude/, the guard's own heartbeat and log, the master files."""
+    paths = [ROOT / "engine", ROOT / "engine-new", ROOT / ".claude", HEARTBEAT, LOG]
     session = Path(os.environ.get("CLAUDE_PROJECT_DIR") or ROOT)
     if session.resolve() != ROOT.resolve():  # a git worktree of the workspace: its hooks and settings are in use
         paths += [session / "engine", session / ".claude"]
@@ -330,8 +354,12 @@ def check_url(url, pii, hosts=None, known=None):
         raise Block(f"{host} is an IP address; use the site's name")
     except ValueError:
         pass
-    if parts.port not in (None, 80, 443):
-        raise Block(f"port {parts.port} isn't allowed; only the default web ports")
+    try:
+        port = parts.port
+    except ValueError:                                   # http://host:{port}/ in a script
+        port = "in the URL"
+    if port not in (None, 80, 443):
+        raise Block(f"port {port} isn't allowed; only the default web ports")
     text = unquoted(url).lower()
     leak = ("the URL contains the candidate's name, email or phone number, or other personal data; never put "
             "personal data in a URL (for the candidate's own pages use projects.md and CLAUDE.md)")
@@ -570,6 +598,18 @@ def split_words(text):
         return text.split()
 
 
+@functools.lru_cache(None)
+def resolved(folder, word):
+    """The full path of a word, or None. A network share (`//a/b`, in a script often a comment) isn't looked up: that
+    takes Windows seconds, and no protected path is there unless the workspace is."""
+    if re.match(r"[\\/]{2}", word) and not re.match(r"[\\/]{2}", str(ROOT)):
+        return None
+    try:
+        return (Path(folder) / word).resolve()
+    except (OSError, ValueError):
+        return None
+
+
 def touches(seg, cwd, q, bare=False):
     """True when a path-like word of the command segment resolves to q or a path inside it. Words without a slash
     count only with bare (after a cd, where `rm RULES.md` may mean engine/RULES.md)."""
@@ -580,11 +620,8 @@ def touches(seg, cwd, q, bare=False):
                 continue
             part = DRIVE.sub(lambda m: f"{m.group(1).upper()}:/", part) if os.name == "nt" else part
             part = re.sub(r"^\\\\\?\\", "", part)
-            try:
-                p = (Path(cwd) / part).resolve()
-            except (OSError, ValueError):
-                continue
-            if p == q or q in p.parents:
+            p = resolved(cwd, part)
+            if p and (p == q or q in p.parents):
                 return True
     return False
 
@@ -641,7 +678,7 @@ def check_writes(cmd, protect, cwd=None):
         for seg, here in placed:
             if here is None:
                 continue
-            bare = Path(here).resolve() != root            # relative words name other paths outside the root
+            bare = resolved(here, "") != root                 # relative words name other paths outside the root
             if RUNS_TOOL.match(seg) and not RUNS_MORE.search(seg):
                 continue                                   # a plain engine tool call
             if not (path.search(seg) or touches(seg, here, q, bare)):
@@ -659,8 +696,192 @@ def check_writes(cmd, protect, cwd=None):
                             "the master CV and letter are never changed by a run (propose changes in the brief)")
 
 
+def script_files(seg, here):
+    """(file, runner, directory it runs in) for each script a command segment runs: `python x.py`, `bash x.sh`,
+    `. x.sh`, `./x.sh`, also inside a quoted command (`bash -c "cd data && python x.py"`). runner: "python", "node",
+    "shell" or "" for a file that runs by itself. A backslash is an escape in Bash and a folder separator in
+    PowerShell, so both readings count."""
+    out = []
+    for text in dict.fromkeys((seg, seg.replace("\\", "/"))):
+        runs, runner, option = True, "", ""              # runs: the next word that isn't an option is run
+        for w in split_words(text):
+            w = w.lstrip("({<")
+            if runs and w != text.strip() and re.search(r"[\s;&|]", w):    # a quoted command; `w` alone would come back
+                out += [hit for part, at in with_dirs(segments(w), here) for hit in script_files(part, at or here)]
+            if runs and PREFIX.fullmatch(w):
+                runner = "shell" if w in ("source", ".") else runner
+                continue
+            if m := RUNNER.fullmatch(w):
+                runs, runner, option = True, "node" if m.group(2) else "python" if m.group(1) else "shell", ""
+            elif w.startswith(("-", "+")):
+                option = w
+            elif runs and w and not re.match(r"\w+=", w):
+                word = DRIVE.sub(lambda m: f"{m.group(1).upper()}:/", w) if os.name == "nt" else w
+                p = resolved(here, word.rstrip(")};&"))
+                found = p is not None and os.path.isfile(p)
+                if found:
+                    out.append((p, runner or SUFFIXES.get(p.suffix.lower(), ""), here))
+                # `-ExecutionPolicy Bypass x.ps1`: a word after an option may be its value, and the script comes later
+                runs = not found and bool(option) and not CODE_OPTION.fullmatch(option)
+                option = ""
+    return list(dict.fromkeys(out))
+
+
+def strings(node, values, seen):
+    """The string constants of an expression in order, also those behind the names it uses."""
+    if isinstance(node, ast.Constant):
+        return [node.value] if isinstance(node.value, str) else []
+    if isinstance(node, ast.Attribute) and node.attr in ("name", "stem", "suffix"):
+        return []                                        # Path("out") / template.name is a path in out/
+    if isinstance(node, ast.Name):
+        nodes = [] if node.id in seen else values.get(node.id, [])
+        seen.add(node.id)
+    else:
+        nodes = ast.iter_child_nodes(node)
+    return [text for n in nodes for text in strings(n, values, seen)]
+
+
+def argv(node, values, nth=0, depth=5):
+    """The words of the command in a subprocess.run or os.system argument; `$x` for one known only at run time. A name
+    that is assigned several times stands for its nth value (or its last)."""
+    if isinstance(node, ast.Constant):
+        return [str(node.value)]
+    if isinstance(node, ast.JoinedStr):
+        return ["".join(str(part.value) if isinstance(part, ast.Constant) else "$x" for part in node.values)]
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return [w for el in node.elts for w in argv(el, values, nth, depth)]
+    if isinstance(node, ast.Starred):
+        return argv(node.value, values, nth, depth)
+    if isinstance(node, ast.BinOp):
+        words = argv(node.left, values, nth, depth) + argv(node.right, values, nth, depth)
+        return words if any(isinstance(n, (ast.List, ast.Tuple)) for n in ast.walk(node)) else ["".join(words)]
+    if isinstance(node, ast.Attribute) and node.attr == "executable":
+        return ["python"]
+    if isinstance(node, ast.Name) and values.get(node.id) and depth:
+        return argv(values[node.id][:nth + 1][-1], values, nth, depth - 1)
+    return ["$x"]
+
+
+def effects(tree):
+    """(expressions a Python script writes to, commands it runs with their cwd= expression, {name: expressions
+    assigned to it}, modules and functions it imports)."""
+    values, targets, commands, imports, known_as = {}, [], [], [], {}
+    nodes = list(ast.walk(tree))
+    for n in nodes:
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr, ast.For, ast.comprehension)):
+            value = n.iter if isinstance(n, (ast.For, ast.comprehension)) else n.value
+            for name in ast.walk(ast.Tuple(n.targets) if isinstance(n, ast.Assign) else n.target) if value else ():
+                if isinstance(name, ast.Name):
+                    values.setdefault(name.id, []).append(value)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            known_as.update({x.asname: x.name for x in n.names if x.asname})
+            imports += [f"{n.module}.{x.name}" if isinstance(n, ast.ImportFrom) else x.name for x in n.names]
+
+    def each(nodes):                                     # a name stands for each value it gets
+        return [v for node in nodes for v in (values.get(node.id) if isinstance(node, ast.Name) else 0) or [node]]
+
+    for n in nodes:
+        if not isinstance(n, ast.Call) or not isinstance(n.func, (ast.Attribute, ast.Name)):
+            continue
+        of = n.func.value if isinstance(n.func, ast.Attribute) else None
+        name = n.func.attr if of else known_as.get(n.func.id, n.func.id)
+        module = known_as.get(of.id, of.id) if isinstance(of, ast.Name) else None
+        named = {k.arg: k.value for k in n.keywords}
+        if name == "open":                               # open(path, mode), io.open(path, mode) or path.open(mode)
+            method = of is not None and module not in ("io", "codecs", "os", "builtins")
+            mode = [*n.args[0 if method else 1:][:1], *(named[k] for k in ("mode", "flags") if k in named)]
+            flags = {getattr(x, "attr", "") or getattr(x, "id", "") for m in each(mode) for x in ast.walk(m)}
+            if any(re.search("[wax+]", text) for m in mode for text in strings(m, values, set())) or any(
+                    known_as.get(f, f).startswith("O_") and known_as.get(f, f) != "O_RDONLY" for f in flags):
+                targets += [of] if method else [*n.args[:1], *(named[k] for k in ("file", "path") if k in named)]
+        elif name in FILE_WRITES and (of is None or module in ("os", "shutil")):
+            named.pop("src" if name.startswith("copy") else "", None)             # a copy only reads its source
+            targets += [*(n.args[1:] if name.startswith("copy") else n.args), *named.values()]
+        elif name in PATH_WRITES and of:
+            targets.append(of)
+        elif name in ("rename", "replace") and of and len(n.args) + len(named) == 1:    # of a path; str.replace takes two
+            targets += [of, *n.args, *named.values()]
+        elif name == "save":                             # a Word or Excel file
+            targets += [*n.args, *named.values()]
+        elif name in RUNS_COMMAND:
+            for command in [*n.args[:1], *(named[k] for k in ("args", "cmd") if k in named)]:
+                used = [len(values.get(x.id, [])) for x in ast.walk(command) if isinstance(x, ast.Name)]
+                for nth in range(min(max(used, default=1), 20) or 1):
+                    words = argv(command, values, nth)
+                    commands += [(words[0] if len(words) == 1 else shlex.join(words), folder)
+                                 for folder in each([named.get("cwd")])]
+    return [*targets, *each(n for n in targets if isinstance(n, ast.Name))], dict.fromkeys(commands), values, imports
+
+
+def check_python(text, protect, cwd, pii, hosts, seen):
+    """Check what a Python script writes, runs and fetches. ValueError or SyntaxError when it can't be parsed."""
+    with warnings.catch_warnings():                      # an invalid escape in the script isn't the guard's message
+        warnings.simplefilter("ignore")
+        tree = ast.parse(text)
+    targets, commands, values, imports = effects(tree)
+    for target in targets:
+        parts = [part for part in strings(target, values, set()) if part and len(part) < 260 and part.isprintable()]
+        for path in [*parts, "/".join(parts)]:           # Path("engine") / "x", "engine/x", os.path.join("cv", "x")
+            if path:
+                check_path(path, cwd, protect)
+    for command, folder in commands:
+        folder = "/".join(strings(folder, values, set())) if folder else ""
+        check_command(command, protect, str(Path(cwd) / folder), pii, hosts, seen)
+    if raw := next((name for name in imports if RAW_NETWORK.fullmatch(name)), None):
+        raise Block(f"it imports {raw}: the guard can't see which host that connects to; use curl or urllib.request "
+                    "with the URL written out")
+    if any(HTTP_MODULE.fullmatch(name) for name in imports):
+        for u in URL.findall(text):
+            if hostname(u):
+                check_url(u, pii, hosts)
+        if any(p.search(text.lower()) for p in pii):
+            raise Block("it would send the candidate's name, email or phone number over the network")
+
+
+def check_command(cmd, protect, cwd, pii, hosts, seen=()):
+    """Check a Bash or PowerShell command, and in the same way the text of each script file it runs."""
+    if GIT_SENDS.search(cmd):
+        raise Block("the routine never pushes or changes git remotes: the workspace history stays on this "
+                    "computer (the candidate can push from a terminal)")
+    check_writes(cmd, protect, cwd)
+    check_network(cmd, pii, hosts)
+    for seg, here in with_dirs(segments(cmd), cwd):
+        for path, runner, folder in script_files(seg, here or str(ROOT)):
+            if path in seen or any(q == path or q in path.parents for q in protect):
+                continue                                 # nothing in a protected folder comes from a run
+            try:
+                with path.open("rb") as f:
+                    data = f.read(MAX_SCRIPT + 1)
+            except OSError:
+                continue
+            if not runner and (m := SHEBANG.match(data)):
+                runner = (m.group(1) or b"shell").decode()
+            utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")  # what Out-File writes in Windows PowerShell
+            if not runner and b"\0" in data and not utf16:
+                continue                                 # a program, not a script
+            if len(data) > MAX_SCRIPT:
+                raise Block(f"the script {rel(path)} is too long to check")
+            text = data.decode("utf-16" if utf16 else "utf-8-sig", errors="replace")
+            args = protect, folder, pii, hosts, (*seen, path)
+            try:
+                try:
+                    if runner == "python":
+                        check_python(text, *args)
+                        continue
+                except (SyntaxError, ValueError, RecursionError):    # not Python: judged by its words, like JavaScript
+                    pass
+                check_command(f"{runner} - <<'END_OF_SCRIPT'\n{text}\nEND_OF_SCRIPT" if runner in ("python", "node")
+                              else expand_vars(text, ps=path.suffix.lower() == ".ps1"), *args)
+            except Block as e:
+                raise Block(f"in the script {rel(path)}: {e}") from None
+
+
 def hostname(url):
-    return (urlsplit(url if "://" in url else "https://" + url).hostname or "").lower()
+    """The URL's host in lower case; None when it isn't a URL, like the pattern `https://[^ ]+` in a script."""
+    try:
+        return (urlsplit(url if "://" in url else "https://" + url).hostname or "").lower()
+    except ValueError:
+        return None
 
 
 def fetch_targets(seg):
@@ -703,7 +924,7 @@ def check_network(cmd, pii, hosts):
     if re.search(r"(?<!\S)(-x|--proxy|--socks\S*|--connect-to|--resolve)(?!\S)", cmd):
         raise Block("proxy and host-override options aren't allowed")
     for seg in segments(cmd):
-        urls = set(re.findall(r"https?://[^\s'\"<>`|;)]+", seg))
+        urls = set(URL.findall(seg))
         if m := FETCHERS.search(seg):
             call = seg[m.start():]
             targets = fetch_targets(call)
@@ -713,6 +934,8 @@ def check_network(cmd, pii, hosts):
                             "can't read, URL lists or config files (-K, --config, -i, -e, @file, -InFile)")
             urls |= set(targets)
         for u in urls:
+            if hostname(u) is None:
+                continue
             if hostname(u) == "to.indeed.com":
                 if not REDIRECT_LOOKUP.search(seg) or SENDS_DATA.search(seg):
                     raise Block('to.indeed.com is allowed only as the redirect lookup: '
@@ -760,11 +983,7 @@ def check(call):
         check_path(inp.get("file_path") or inp.get("notebook_path") or "", cwd, protect)
     elif tool in SHELL_TOOLS:
         cmd = expand_vars(inp.get("command") or "", ps=tool == "PowerShell")
-        if GIT_SENDS.search(cmd):
-            raise Block("the routine never pushes or changes git remotes: the workspace history stays on this "
-                        "computer (the candidate can push from a terminal)")
-        check_writes(cmd, protect, cwd)
-        check_network(cmd, personal(cfg), allowed_hosts())
+        check_command(cmd, protect, cwd, personal(cfg), allowed_hosts())
     elif tool == "WebFetch":
         check_url(inp.get("url") or "", personal(cfg), allowed_hosts())
     elif tool == "WebSearch":
