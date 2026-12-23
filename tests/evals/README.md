@@ -37,7 +37,7 @@ with a headless `claude -p` call per ad (no tools, an empty working folder), and
 labels. The prompt is built from this checkout's ROUTINE.md, RULES.md, rubric.md and the sample workspace, and score.py
 turns the sub-scores into the fit score, so a run measures
 the engine as it is. It writes `baselines/v<VERSION>.json` (every answer) and `baselines/v<VERSION>.md` (the
-summary, disagreements in bold); `--label 0.3.0` names the files after another version, `--model` picks the model,
+summary, disagreements in bold); `--label 0.3.0` names the files after another version, `--model` picks the model, `--reader-model` another one for reading the ads,
 `--only 01,07` runs a few ads. A full run takes a few minutes and costs about $2-3 on Opus.
 
 `python tools/eval_run.py compare baselines/v0.3.0.json baselines/v0.4.0.json` prints each metric's change and

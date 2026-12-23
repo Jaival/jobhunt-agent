@@ -119,11 +119,12 @@ def test_run_writes_both_files(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(eval_run, "BASELINES", tmp_path)
     answer = {**judgment(), "subscores": dict.fromkeys(eval_run.score.CRITERIA, 5)}
     monkeypatch.setattr(eval_run, "ask", lambda system, user, model: (answer, "claude-test", 0.01))
-    monkeypatch.setattr(eval_run.extract, "read_text", lambda job, text, model: (dict(GOOD), "claude-test", 0.02))
-    args = eval_run.argparse.Namespace(only="01,02", model=None, label="9.9.9", jobs=2)
+    monkeypatch.setattr(eval_run.extract, "claude_json",
+                        lambda system, user, schema, model: (dict(GOOD), f"claude-{model}", 0.02))
+    args = eval_run.argparse.Namespace(only="01,02", model="big", reader_model="small", label="9.9.9", jobs=2)
     assert eval_run.cmd_run(args) == 0
     data = json.loads((tmp_path / "v9.9.9.json").read_text(encoding="utf-8"))
-    assert [r["ad"][:2] for r in data["results"]] == ["01", "02"] and data["model"] == "claude-test"
+    assert [r["ad"][:2] for r in data["results"]] == ["01", "02"] and data["model"] == "claude-test, ads read by claude-small"
     assert data["results"][1]["extract"]["id"].startswith("ba-") and data["results"][1]["extract"]["id"] != GOOD["id"]
     assert data["cost_usd"] == pytest.approx(0.06)
     assert (tmp_path / "v9.9.9.md").read_text(encoding="utf-8").startswith("# Eval baseline v9.9.9")

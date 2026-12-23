@@ -433,15 +433,17 @@ def test_lead_id():
     assert extract.lead_id("https://jobs.example/12").startswith("web-") and len(extract.lead_id("https://a.b/")) == 16
 
 
-def test_read_fallback_extracts_the_ad_files(ws, monkeypatch):
+def test_read_extracts_the_ad_files(ws, monkeypatch):
     monkeypatch.setenv("JOBHUNT_ROOT", str(ws))
     for name in ("config", "ledger"):
         sys.modules.pop(name, None)
     seen = []
+    canva = {"term": "Canva", "importance": "high", "where": "tasks"}
 
     def fake(system, user, schema, model=None):
         seen.append((system, user))
-        return {**GOOD, "id": "wrong", "url": "https://wrong.example/"}, "m", 0.01
+        return {**GOOD, "id": "wrong", "url": "https://wrong.example/", "title": "Werkstudent\n(m/w/d)",
+                "keywords": [canva, canva, {**canva, "term": "x" * 41}]}, "m", 0.01
     monkeypatch.setattr(extract, "claude_json", fake)
     try:
         assert extract.cmd_read(argparse.Namespace(ids=[], model=None)) == 0
@@ -452,6 +454,45 @@ def test_read_fallback_extracts_the_ad_files(ws, monkeypatch):
     assert '"injection_text"' in seen[0][0]   # the schema is in the prompt
     saved = json.loads((ws / "data" / "ads" / "ba-1.json").read_text(encoding="utf-8"))
     assert saved["id"] == "ba-1" and saved["url"] == JOB["url"]   # the task's id and url, not the model's
+    assert saved["title"] == "Werkstudent (m/w/d)" and saved["keywords"] == [canva]
+
+
+def test_the_reader_call_has_no_tools_and_no_connectors(monkeypatch):
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw["env"]))
+        return argparse.Namespace(returncode=0, stderr="", stdout='{"structured_output": {"a": 1}}')
+    monkeypatch.setattr(extract.subprocess, "run", run)
+    assert extract.claude_json("system", "ad text", {}, "haiku") == ({"a": 1}, "unknown", 0)
+    cmd, env = calls[0]
+    assert cmd[cmd.index("--tools") + 1] == "" and "--strict-mcp-config" in cmd
+    assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false" and len(env) > 1   # the rest of the environment stays
+
+
+def test_an_ad_that_read_cannot_extract_stays_for_the_ad_reader(ws, monkeypatch, capsys):
+    monkeypatch.setenv("JOBHUNT_ROOT", str(ws))
+    for name in ("config", "ledger"):
+        sys.modules.pop(name, None)
+    jobs = [{**JOB, "id": f"ba-{i}", "url": f"https://acme.example/{i}"} for i in range(1, 5)]
+    write_candidates(ws, jobs)
+    for job in jobs:
+        (ws / "data" / "ads" / f"{job['id']}.txt").write_text("Ad text", encoding="utf-8")
+
+    def fake(job, text, model):
+        if job["id"] in ("ba-1", "ba-2"):
+            raise RuntimeError("claude -p exited 1: usage limit")
+        return {**GOOD, "id": job["id"], **({"role_type": "Boss"} if job["id"] == "ba-3" else {})}, "small", 0.01
+    monkeypatch.setattr(extract, "read_text", fake)
+    try:
+        assert extract.cmd_read(argparse.Namespace(ids=[], model="haiku")) == 1
+        out = capsys.readouterr().out
+        assert "FAILED  2 ad(s), the ad reader gets them (extract.py pending): RuntimeError: claude -p exited 1: usage limit" in out
+        assert "FAILED  1 ad(s)" in out and "1 of 4 ad file(s) read (small, $0.02)" in out
+        assert [j["id"] for j in extract.pending(extract.load_candidates())] == ["ba-1", "ba-2", "ba-3"]
+    finally:
+        for name in ("config", "ledger"):
+            sys.modules.pop(name, None)
 
 
 def test_attach_copies_the_ad_into_the_folder(ws, tool):
