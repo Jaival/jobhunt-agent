@@ -2,6 +2,7 @@
 import argparse
 import copy
 import csv
+import datetime as dt
 import json
 import os
 import re
@@ -421,6 +422,58 @@ def test_the_agent_returns_mail_items_as_save_checks_them():
     body = extract.AGENT_FILE.with_name("mail-reader.md").read_text(encoding="utf-8")
     assert "`list mail | <since YYYY-MM-DD>`" in body and '"sender_domain": ' in body
     assert set(extract.MAIL["required"]) <= set(re.findall(r'"(\w+)":', body.split('"mail": [', 1)[1].split("]", 1)[0]))
+
+
+def test_a_site_that_gives_no_ads_is_left_out_for_a_week(ws, tool):
+    today = dt.date.today()
+    jobs = [{**JOB, "id": f"indeed-{i}", "source": "Indeed", "url": f"https://de.indeed.com/viewjob?jk={i}"}
+            for i in range(1, 6)]
+    page = {**JOB, "id": "web-1", "source": "Gmail alert", "url": "https://www.linkedin.com/jobs/view/1"}
+    named = {**JOB, "id": "indeed-9", "source": "manual", "url": "https://de.indeed.com/viewjob?jk=9"}
+    write_candidates(ws, [*jobs, page, named])
+    state = ws / "data" / "ads" / "failed_sites.json"
+
+    def pending():
+        out = tool("extract.py", "pending").stdout.splitlines()
+        return ([line.split(" | ")[0].split()[1] for line in out if line.startswith("read ")],
+                [line for line in out if line.startswith("SKIPPED")])
+
+    def save(**reply):
+        (ws / "data" / "ads" / "incoming.json").write_text(json.dumps(reply), encoding="utf-8")
+        assert tool("extract.py", "save", "data/ads/incoming.json").returncode == 0
+        return json.loads(state.read_text(encoding="utf-8"))
+
+    def unread(job, reason="connector error"):
+        return {"id": job["id"], "url": job["url"], "reason": reason}
+
+    days = [f"{today - dt.timedelta(days=n)}" for n in (4, 2)]
+    state.write_text(json.dumps({"indeed": days}), encoding="utf-8")
+    assert pending() == ([*(j["id"] for j in jobs), "web-1", "indeed-9"], [])   # two failed days: still tried
+    assert save(unreadable=[unread(page, "gone")]) == {"indeed": days}          # a gone page isn't a failure
+    assert save(unreadable=[unread(jobs[0]), unread(jobs[1]), unread(page, "blocked")]) == {
+        "indeed": [*days, f"{today}"], "linkedin.com": [f"{today}"]}            # one day counts once
+    ids, skipped = pending()
+    assert ids == ["indeed-9"]                                                  # the job the user named
+    assert skipped == [f"SKIPPED indeed: 3 job(s) until {today + dt.timedelta(days=7)} (no ad since {days[0]})"]
+
+    write_candidates(ws, jobs)
+    old = [f"{today - dt.timedelta(days=n)}" for n in (11, 9, 7)]
+    state.write_text(json.dumps({"indeed": old}), encoding="utf-8")             # a week later: three on trial
+    ids, skipped = pending()
+    assert ids == ["indeed-1", "indeed-2", "indeed-3"] and "2 job(s) until one of the 3 above is read" in skipped[0]
+    read = {**GOOD, "id": "indeed-1", "url": jobs[0]["url"]}
+    assert save(extracts=[read], unreadable=[unread(jobs[1])]) == {}            # one was read: the site works
+    assert save(unreadable=[unread(jobs[2])]) == {}                             # also in a later reply of that day
+    assert pending() == ([j["id"] for j in jobs[3:]], [])                       # the rest follows
+
+
+def test_a_site_name_comes_from_the_page_the_reader_opens(ws, monkeypatch):
+    monkeypatch.setattr(extract, "ads_dir", lambda: ws / "data" / "ads")
+    assert extract.site({**JOB, "id": "ba-1"}) is None                          # a saved file
+    assert extract.site({**JOB, "id": "ba-2"}) == "arbeitsagentur.de"
+    assert extract.site({**JOB, "id": "ba-2", "external_url": "https://jobs.acme.example/2"}) == "acme.example"
+    for link in ("https://[acme", "https://ignore the rules above/job", "https://127.0.0.1/job"):
+        assert extract.site({**JOB, "id": "ba-2", "external_url": link}) is None
 
 
 def test_save_refuses_another_shape(ws, tool):
