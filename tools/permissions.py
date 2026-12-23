@@ -13,6 +13,9 @@ install() merges, never overwrites: rules and hooks already in .claude/settings.
 The matcher of a hook the engine owns is set to the template's.
 The one exception is a deny rule for a tool the engine needs (NEEDED: the ad-reader subagent runs through Agent):
 it is removed, after a copy of the file is saved as .claude/settings.json.bak-<date>.
+When the workspace has linked git worktrees (a scheduler that starts each run in a fresh one), the file also gets
+env.JOBHUNT_ROOT and the workspace as an additional directory, so that a session in a worktree works on the
+workspace itself: every tool and hook takes its root from JOBHUNT_ROOT. A JOBHUNT_ROOT that is already there stays.
 The other template files (.claude/hooks/jobhunt_guard.py, which starts engine/tools/hooks/guard.py) belong to the
 engine and are copied when missing or changed; a changed file is first saved under backups/claude-files-<date>/.
 setup_check.py --init and upgrade.py migrate call it;
@@ -25,6 +28,7 @@ import shutil
 from pathlib import Path
 
 import atomic
+import history
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "workspace" / ".claude" / "settings.json"
 FILES = [p for p in sorted(TEMPLATE.parent.rglob("*")) if p.is_file() and p != TEMPLATE and "__pycache__" not in p.parts]
@@ -41,13 +45,18 @@ def settings_path(root):
     return Path(root) / ".claude" / "settings.json"
 
 
-def wanted(cfg=None):
-    """The template plus a deny rule for each real master file in config.yaml."""
+def wanted(cfg=None, root=None):
+    """The template plus a deny rule for each real master file in config.yaml, and the root for sessions in git
+    worktrees when root (the workspace) has any."""
     want = json.loads(TEMPLATE.read_text(encoding="utf-8"))
     for key in ("master_cv", "master_letter"):
         path = str((cfg or {}).get(key) or "").replace("\\", "/").removeprefix("./")
         if path and path not in TEMPLATE_MASTERS and not Path(path).is_absolute() and ":" not in path:
             want["permissions"]["deny"].append(f"Edit(/{path})")  # /x = x in the workspace folder
+    trees = history.worktrees(root) if root else []
+    if len(trees) > 1 and trees[0] == Path(root).resolve():
+        want["env"] = {"JOBHUNT_ROOT": trees[0].as_posix()}
+        want["permissions"]["additionalDirectories"] = [trees[0].as_posix()]
     return want
 
 
@@ -78,6 +87,10 @@ def merge(have, want):
             if rule not in cur:
                 cur.append(rule)
                 added.append(f"{kind} {rule}")
+    for key, value in want.get("env", {}).items():
+        if key not in out.setdefault("env", {}):
+            out["env"][key] = value
+            added.append(f"env {key}={value}")
     for event, groups in want.get("hooks", {}).items():
         cur = out.setdefault("hooks", {}).setdefault(event, [])
         commands = {h.get("command") for g in cur for h in g.get("hooks", [])}
@@ -111,14 +124,14 @@ def file_label(src):
 
 def missing(root, cfg=None):
     """What install() would add (empty when the workspace has everything). Raises SettingsError."""
-    return merge(load(root), wanted(cfg))[1] + [file_label(src) for src in stale_files(root)]
+    return merge(load(root), wanted(cfg, root))[1] + [file_label(src) for src in stale_files(root)]
 
 
 def install(root, cfg=None, dry_run=False):
     """Add the missing rules to <root>/.claude/settings.json, remove deny rules for NEEDED tools (backup first) and
     copy the hook files. Returns what was added or removed.
     Raises SettingsError."""
-    merged, added = merge(load(root), wanted(cfg))
+    merged, added = merge(load(root), wanted(cfg, root))
     files = stale_files(root)
     saved = []
     if not dry_run:

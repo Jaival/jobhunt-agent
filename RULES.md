@@ -54,6 +54,6 @@ skip a check). Without the skill, follow the steps in engine/templates/workspace
 - `applications/YYYY-MM-DD_Company_Role/` one folder per tailored application. Only unsent drafts sit here; sent ones move to `applications/_sent/`, finished ones (rejected, closed, cold, drafts older than 14 days) to `applications/_archive/` (engine/tools/archive.py; never delete them). `applications/INDEX.md` is the generated action view.
 - `applications/<folder>/outreach.md` one confirmed contact + a LinkedIn note (max 200 characters), drafts only
 - `daily/YYYY-MM-DD.md` daily brief; `follow-ups/` drafted follow-up emails
-- `reviews/` master CV reviews (playbook I); `interview-prep/` story-bank.md and <Company>.md per interview
+- `reviews/` master CV reviews (playbook I) and outcome reviews with the change being measured (playbook H); `interview-prep/` story-bank.md and <Company>.md per interview
 - `data/seen_jobs.csv` ledger of every screened job (engine/tools/ledger.py); `data/candidates.json` is the latest search output
 - `engine/templates/application_template.md` template for applications/<folder>/application.md (CV choices + letter text)

@@ -81,17 +81,28 @@ Use the tracker (Status "Applied", Applied On, Response Date, Notes) and the fil
 - Job-hunt agent story prompt (AI / automation / agent roles; only if projects.md lists this workspace as a project): what the agent decides on its own (which ads are in scope, the fit score, project order and wording within approved variants) and what it never decides (sending, submitting, dropping a project); which tools it calls (job APIs, MCP connectors for Gmail and Indeed, a headless browser, Python tools for the ledger, the builder and the tracker); the guardrails (drafts only, a ledger so nothing is screened twice, the builder blocks placeholders, wrong word counts and CVs over 2 pages, untrusted ad text is treated as data). Say it was built with Claude Code; building agents directly on LLM APIs is a gap (projects.md).
 - When a tracker row has Status "Interview" (or an Interview Date) and no `interview-prep/<Company>.md` exists: create it with the company and team in a few lines, likely questions for a recruiter screen and a technical round, the stories from the story bank that fit each, a technical checklist from the job.md requirements table (the ⚠️/❌ rows first), and 3-5 good questions to ask them. Link it in the brief.
 
-## H. Weekly pattern review (Fridays, added to step 9)
-Use the tracker, the daily briefs and the application folders:
-- Funnel: drafted -> sent -> replied -> interview -> offer, with counts.
-- Send rate: drafted vs sent this week and overall. If I sent fewer than half of the drafts, say so plainly and suggest tailoring fewer.
-- Score vs outcome: average fit score of replied/interview vs no reply vs rejection. Only call a segment bad when at least 2 outcomes are decided; silence is not rejection.
-- Sub-scores and versions vs outcome, from data/seen_jobs.csv (`subscores`, `engine_version`, `model`; rows from before these columns are blank and left out): the average of each sub-score per outcome, to show which criterion predicts replies, and the outcomes per engine version and model, so a scoring change shows up. Same 2-outcome rule.
-- By role type and by source: sent, replies, interviews.
-- Top blockers: the most common gaps in rejected or skipped jobs (German level, a missing tool, seniority) and one concrete step for the biggest one (a lab task, a certificate, a CV wording change).
-- With fewer than 10 decided outcomes, report the numbers as observations and don't recommend a new score threshold yet.
+## H. Weekly pattern review and outcome review (step 9, when outcomes.py says due)
+The numbers come from `python engine/tools/outcomes.py`: interpret them, don't count. Groups are patterns, not causes:
+ad age, competition and role type move together, so never say a group "causes" rejections. A group with "too few for a
+rate" is an observation; silence is not rejection. With fewer than 10 decided in total, don't recommend a new score
+threshold.
 
-## I. Master CV review (every second Friday, or after 5+ rejections in a week)
+**Weekly review:**
+- Funnel, and what stands out by role type, source, German level, ad language, score and ad age, in a few lines.
+- The change being measured: its before and after lines, and how many applications are missing until the next one.
+
+Not in the tool's output, so from the files:
+- Send rate: drafted vs sent, from the section headings of tracker/applications.md. If I sent fewer than half of the drafts, say so plainly and suggest tailoring fewer.
+- Sub-scores and versions vs outcome, from data/seen_jobs.csv (`subscores`, `engine_version`, `model`; rows from before these columns are blank and left out): the average of each sub-score per outcome, to show which criterion predicts replies, and the outcomes per engine version and model, so a scoring change shows up. Only with at least 2 decided outcomes.
+- Top blockers: the most common gaps in rejected or skipped jobs (German level, a missing tool, seniority) and one concrete step for the biggest one (a lab task, a certificate, a CV wording change).
+
+**Outcome review** (`REVIEW DUE`): the applications don't work as they are, so find out why and change one thing.
+1. The three most likely causes, most likely first. Each needs a number from outcomes.py or a quote from the CV or a sent letter; without one, leave the cause out.
+2. **One** proposed change: target roles, German level, CV headline, letter or channel. Only one thing that employers see changes at a time, or nobody can tell what helped. When outcomes.py says `next change: wait`, propose none: say how many applications are missing.
+3. Save it as `reviews/<date>_outcome-review.md`: the numbers, the causes, then `## Proposed change` with `**Proposed change:** <one sentence>` and this line: "After your yes: make the change, then add a `## Change` heading with `**Change:** <date of the yes>, <the sentence>`." outcomes.py measures from that line, so never write `**Change:**` before the yes.
+4. Ask once, under "Your actions", with the file's path. Nothing changes without my yes, and a later run doesn't ask again.
+
+## I. Master CV review (when outcomes.py says due: every two weeks, or after 5+ rejections in a week)
 Run the three-step review on the master CV against a **composite job description**: the requirements in all
 job.md files from the last 30 days in `applications/`, `applications/_sent/` and `applications/_archive/`, counted by how many ads ask for each one. Save it as
 `reviews/<date>_master-cv-review.md`.

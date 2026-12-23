@@ -20,8 +20,9 @@ What it blocks (docs/spike-scheduled-tasks.md, "Browser and network policy"):
 - `git push` and `git remote add / set-url / rename` from Bash or PowerShell: the workspace history is never pushed;
 - a URL with a backslash before its path (`https://a.example\\@b.example/`: two programs may read two hosts);
 - a WebSearch query that holds the candidate's name, email or phone number;
-- a reader using the other reader's tools: the ad reader any Gmail tool; the mail reader WebFetch, WebSearch or
-  any MCP tool other than Gmail.
+- a reader using a tool it doesn't need: the ad reader anything but reading files, web search / fetch, the Indeed
+  job tools and obscura's read-only browser tools (so no mail, and no tool of an MCP server added later); the mail
+  reader WebFetch, WebSearch or any MCP tool other than Gmail.
 
 Every call it sees refreshes data/guard.json (the heartbeat, with the session's transcript path); blocks are
 appended to data/guard.log. `python engine/tools/hooks/guard.py --status` prints whether the guard is active in
@@ -119,7 +120,7 @@ VAR_USE = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$(?:env:)?([A-Za-z_]\w*)")
 WRITE_CODE = re.compile(r"open\([^)]*,\s*['\"][^'\"]*[wax+]|write_text|write_bytes|\.unlink|rmtree|os\.remove|"
                         r"os\.rename|os\.replace|shutil\.(copy|move)|\.save\(|WriteAllText|\.touch\(")
 ENCODED = re.compile(r"^(?:[0-9a-f]{64,}|[A-Za-z0-9+/_=-]{64,})$")
-SLUG = re.compile(r"[A-Za-z0-9]{1,30}(?:[-_]+[A-Za-z0-9]{1,30})+")   # words and ids joined by hyphens
+SLUG = re.compile(r"[A-Za-z0-9]{1,40}(?:[-_]+[A-Za-z0-9]{1,40})+")   # words and ids joined by hyphens (German: long)
 UUID = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", re.I)
 LABELED = re.compile(r"(?im)^[-*\s]*(?:address|adresse|anschrift|born|birth\w*|date of birth|dob|geboren\w*|"
                      r"geburt\w*)\s*[:=]\s*(.+)$")
@@ -153,6 +154,9 @@ def protected(cfg):
     """Workspace paths (resolved) that tool calls must not write: engine/, .claude/, the guard's own heartbeat and
     log, the master files."""
     paths = [ROOT / "engine", ROOT / ".claude", HEARTBEAT, LOG]
+    session = Path(os.environ.get("CLAUDE_PROJECT_DIR") or ROOT)
+    if session.resolve() != ROOT.resolve():  # a git worktree of the workspace: its hooks and settings are in use
+        paths += [session / "engine", session / ".claude"]
     for key in ("master_cv", "master_letter"):
         if cfg.get(key):
             paths.append(ROOT / str(cfg[key]))
@@ -415,9 +419,36 @@ def closing(cmd, i):
     return len(cmd)
 
 
+# A heredoc line whose body is only text: `cat > file <<EOF` or `<<'EOF'`, and nothing else on the line.
+DATA_HEREDOC = re.compile(r"\s*cat\s+>\s*(\"[^\"$`\\\r\n]+\"|[^\s'\"&|;<>()`#\\]+)\s+<<-?('?)([A-Za-z_]\w*)\2[ \t]*\r?")
+DATA_FILE = re.compile(r"\.(md|txt|csv|json)$", re.I)
+
+
+def substitutions(text):
+    """The $(...) and backtick commands in text: what still runs in an unquoted heredoc body. closing() counts
+    parentheses only, so from a substitution with quotes, escapes, comments or `case` in it (where a `)` may not close
+    it), ${...} or an inner heredoc, an escaped backtick or an unclosed one, the rest of the text is kept whole."""
+    out, i = [], 0
+    while (m := re.compile(r"\$\(|\\?`").search(text, i)):
+        k = m.start()
+        if m.group() == "$(":
+            end = closing(text, k + 1)
+            unsure = end == len(text) and not text.endswith(")")
+        else:
+            end = text.find("`", m.end()) + 1
+            unsure = m.group() != "`" or end == 0
+        sub = text[k:end]
+        if unsure or re.search(r"['\"\\#`]|\$\{|<<|\bcase\b", sub[2:-1] if sub.startswith("$(") else sub[1:-1]):
+            return [*out, text[k:]]
+        out.append(sub)
+        i = end
+    return out
+
+
 def segments(cmd):
     """The command's parts: split on &&, ||, ;, | and line breaks outside quotes. A heredoc body stays with the part
-    that opens it, so the code in `python -c "..."`, a heredoc or a here-string is one part. Comments are dropped,
+    that opens it, so the code in `python -c "..."`, a heredoc or a here-string is one part; the body of a heredoc
+    that `cat` only copies is text, so just its $(...) and backticks are kept. Comments are dropped,
     and `<<` inside an arithmetic `$((...))` isn't a heredoc. With unbalanced quotes it splits on every separator."""
     parts, quote, pending, i, n = [[]], None, [], 0, len(cmd)
     while i < n:
@@ -444,21 +475,31 @@ def segments(cmd):
             i = end
             continue
         elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (h := heredoc_word(cmd, i)):
-            pending.append((h[0], h[1], cur))
+            # `cat > job.md <<EOF` only copies the body: it is text, not code, so `M.Sc.` isn't the `sc` alias. Only
+            # its $(...) and backticks run, and only when the word is unquoted. Anything else on the line (a pipe,
+            # `&`, more redirects, a file that could be run next like `> s.py`) keeps the body code.
+            line_end = cmd.find("\n", i)
+            m = DATA_HEREDOC.fullmatch("".join(cur) + cmd[i:n if line_end < 0 else line_end])
+            data = bool(m) and m.group(3) == h[0] and bool(DATA_FILE.search(m.group(1).strip('"')))
+            pending.append((h[0], h[1], cur, data and ("text" if m.group(2) else "subs")))
             cur.append(cmd[i:h[2]])
             i = h[2]
             continue
         elif c == "\n" and pending:
             end = i                                    # body: up to the line holding each terminator word
-            for word, tabs, part in pending:
+            for word, tabs, part, data in pending:
                 start = end
+                ended = False
                 while end < n:
                     end = cmd.find("\n", end + 1)
                     end = n if end < 0 else end
                     line = cmd[cmd.rfind("\n", 0, end) + 1:end].rstrip("\r")
                     if (line.lstrip("\t") if tabs else line) == word:
+                        ended = True
                         break
-                part.append(cmd[start:end])
+                body = cmd[start:end]
+                kept = {"text": "\n", "subs": "\n" + "\n".join(substitutions(body))}.get(data) if ended else None
+                part.append(body if kept is None else kept)
             pending, i = [], end
             continue
         elif cmd.startswith(("&&", "||"), i) or c in ";|\n":
@@ -511,6 +552,9 @@ def expand_vars(cmd, ps=False):
         return hits[-1] if hits else m.group()
 
     for start, end, name, raw in found:
+        if raw.startswith(("$(", "`")):                # V=$(cmd): only known when it runs, and the match is cut
+            values.append((end, name, "$" + name))     # at the first space ("$(python"), so leave $V as it is
+            continue
         if raw[:2] in ("@'", '@"'):
             raw = raw[2:-2].strip("\r\n")
         elif raw[:1] in "'\"" and len(raw) > 1:
@@ -680,6 +724,12 @@ def check_network(cmd, pii, hosts):
         raise Block("the command would send the candidate's name, email or phone number over the network")
 
 
+# What the ad reader may call. An allowlist, not a deny list: the servers a session has differ per computer.
+AD_READER_TOOLS = re.compile(r"Read|Glob|Grep|ToolSearch|WebSearch|WebFetch|mcp__.+__(search_jobs|get_job_details)|"
+                             r"mcp__obscura__browser_(navigate|markdown|evaluate|links|close)")
+# The mail reader's Gmail tools. The Claude app names a connector's server by an id (mcp__7d0bd227-...__search_threads),
+# so the tool name, not the server name, says it is Gmail. Sending is blocked before this (SEND_TOOLS).
+MAIL_READER_MCP = re.compile(r"mcp__.*gmail.*|mcp__.+__(search_threads|get_thread|get_message|list_labels)", re.I)
 TAILOR_READ_ONLY = ("skills.md", "CLAUDE.md", "projects.md")
 KEYWORDS_FACT = re.compile(r"keywords\.py\b.*?\bfact\b", re.I | re.S)
 
@@ -691,10 +741,11 @@ def check(call):
     if SEND_TOOLS.match(tool):
         raise Block(f"{tool} sends or types data; the routine never sends anything (drafts go in applications/)")
     agent = call.get("agent_type") or ""
-    if agent == "ad-reader" and "gmail" in tool.lower():
-        raise Block("the ad reader has no mail tools; mail goes through the mail reader")
+    if agent == "ad-reader" and not AD_READER_TOOLS.fullmatch(tool):
+        raise Block(f"the ad reader only reads ads (files, web, Indeed jobs, the obscura browser), not {tool}; "
+                    "mail goes through the mail reader")
     if agent == "mail-reader" and (tool in ("WebFetch", "WebSearch")
-                                   or (tool.startswith("mcp__") and "gmail" not in tool.lower())):
+                                   or (tool.startswith("mcp__") and not MAIL_READER_MCP.fullmatch(tool))):
         raise Block("the mail reader only reads Gmail: no web, browser or Indeed tools")
     cfg = config()
     protect = protected(cfg)
@@ -836,7 +887,8 @@ def status():
         state, age = {}, None
     if age is None or age > FRESH:
         print("guard NOT active: no tool call reached engine/tools/hooks/guard.py in this session. The task must be "
-              "a local Code-tab task on this folder; run python engine/tools/setup_check.py --init")
+              "a local Code-tab task on this folder; run python engine/tools/setup_check.py --init (a session in a "
+              "git worktree also needs .claude/ committed and pushed: SETUP.md)")
         return 1
     reasons, errors = [], 0
     if LOG.exists():

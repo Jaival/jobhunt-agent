@@ -7,6 +7,9 @@ and stores every reply in the folder. Before this hook the main session copied e
 data/ads/incoming.json with the Write tool, which cost a second copy of every reply in its context
 (docs/research/token-usage-2026-11-08.md).
 
+In Auto mode a subagent ends by calling the SubagentHandback tool instead of with a text message. The event then has
+no last_assistant_message, so the reply is read from the subagent's transcript.
+
 It never stops the subagent: a SubagentStop hook that exits 2 keeps the subagent running, so every error is
 printed to stderr and the hook exits 0. The routine then finds no file and writes the reply itself.
 """
@@ -25,10 +28,27 @@ INCOMING = ROOT / "data" / "ads" / "incoming"
 AGENTS = {"ad-reader", "mail-reader"}
 
 
+def handed_back(transcript):
+    """The message of the last SubagentHandback call in a subagent's transcript (JSON lines), or ""."""
+    reply = ""
+    for line in Path(transcript).read_text(encoding="utf-8").splitlines():
+        if '"SubagentHandback"' not in line:
+            continue
+        content = (json.loads(line).get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_use" and block.get("name") == "SubagentHandback":
+                reply = block["input"].get("message") or ""
+    return reply
+
+
 def main():
-    event = json.loads(sys.stdin.read() or "{}")
+    event = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")  # text stdin is cp1252 on Windows
+    if event.get("agent_type") not in AGENTS:
+        return
     reply = event.get("last_assistant_message") or ""
-    if event.get("agent_type") not in AGENTS or not reply.strip():
+    if not reply.strip() and event.get("agent_transcript_path"):
+        reply = handed_back(event["agent_transcript_path"])
+    if not reply.strip():
         return
     name = re.sub(r"[^A-Za-z0-9_-]", "", str(event.get("agent_id") or "")) or "reply"
     INCOMING.mkdir(parents=True, exist_ok=True)

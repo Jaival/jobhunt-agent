@@ -35,15 +35,21 @@ Usage (from the workspace folder):
         fallback without the subagent: reads the pending ad files with a headless `claude -p` call (no tools)
     python engine/tools/extract.py attach <id> applications/<folder>   copy the extract and ad text (ad.json, ad.txt)
     python engine/tools/extract.py check <file.json | folder> [...]  exit 0 when every extract is valid
+    python engine/tools/extract.py repair [--dry-run]
+        restore the umlauts that the reader-reply hook of engine 2.0.1 and older damaged on Windows ("ü" stored as
+        "Ã¼"), in data/ads/, applications/**/ad.json and the ledger; safe to run again
 """
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -184,6 +190,34 @@ def url_problems(url, where="url"):
     if urlparse(url).hostname == "to.indeed.com":
         return [f"{where}: an Indeed short link; use https://de.indeed.com/viewjob?jk=<jk>"]
     return []
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # the redirect comes back as an HTTPError that carries the Location header
+
+
+def short_link_location(url):
+    """The Location header of one HEAD request with redirects off; None on any error. Never reads a body."""
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=10) as r:
+            return r.headers.get("Location")
+    except urllib.error.HTTPError as e:
+        return e.headers.get("Location")
+    except (OSError, ValueError):  # network error, timeout, a URL http.client refuses
+        return None
+
+
+def resolve_short_link(url):
+    """https://de.indeed.com/viewjob?jk=<jk> for a to.indeed.com short link, or None. The Indeed connector gives
+    only short links; their first redirect names the jk for most jobs (8 of 10 in a test on 2026-12-10). The jk must
+    be 16 hex digits, so nothing else from the response reaches the run. JOBHUNT_OFFLINE=1: no request, None."""
+    if os.environ.get("JOBHUNT_OFFLINE") or urlparse(url).hostname != "to.indeed.com":
+        return None
+    query = parse_qs(urlparse(short_link_location(url) or "").query)
+    jk = (query.get("jk") or query.get("vjk") or [""])[0]
+    return f"https://de.indeed.com/viewjob?jk={jk}" if re.fullmatch(r"[0-9a-f]{16}", jk) else None
 
 
 def problems(data):
@@ -437,6 +471,7 @@ def store(extract, cands):
     path = ads_dir() / f"{file_stem(extract['id'])}.json"
     atomic.write_text(path, json.dumps(extract, ensure_ascii=False, indent=1) + "\n")
     job = next((j for j in cands["jobs"] if j["id"] == extract["id"]), None)
+    again = ""
     if job:
         job["extract"] = path.relative_to(ads_dir().parent.parent).as_posix()
         job.pop("read_error", None)
@@ -444,10 +479,19 @@ def store(extract, cands):
             import ledger
             job.update({k: extract[k] for k in ("title", "company", "location", "role_type")})
             job["key"] = ledger.make_key(job["company"], job["title"])
+        elif job.get("web") and not job["company"] and extract["company"]:
+            # a board lists no company, so the ledger can only be asked about the job now
+            import ledger
+            job.update(company=extract["company"], location=extract["location"],
+                       key=ledger.make_key(extract["company"], job["title"]))
+            hit = ledger.Index(ledger.load()).find(job["company"], job["title"], job["url"], job["id"])
+            if hit:
+                job.update(seen=True, seen_as=f"{hit['first_seen']} {hit['verdict']} {hit['score']}".strip())
+                again = f", already seen ({job['seen_as']})"
     inj = len(extract["injection_text"])
     return (f"OK      {extract['id']}: {extract['role_type']}, German {extract['german_required']}, "
             f"{'CLOSED' if extract['closed'] else 'open'}, {len(extract['requirements'])} requirements"
-            + (f", {inj} injection attempt(s)" if inj else "") + ("" if job else " (not in candidates.json)"))
+            + (f", {inj} injection attempt(s)" if inj else "") + again + ("" if job else " (not in candidates.json)"))
 
 
 def add_lead(lead, cands):
@@ -596,6 +640,15 @@ def save_reply(path):
         else:
             print(store(ext, cands))
     for lead in data.get("leads") or []:
+        url = lead.get("url") if isinstance(lead, dict) else None
+        short = isinstance(url, str) and url.startswith("https://to.indeed.com/")
+        if short:
+            lead = {**lead, "url": resolve_short_link(url) or ""}
+        # no usable link (the alert gave none, or the short link didn't resolve): skipped, not a failed reply, so
+        # the routine doesn't resend the task; checked like any lead first, as its title and company are printed
+        if isinstance(lead, dict) and lead.get("url") == "" and not lead_problems({**lead, "url": "https://x.invalid/"}):
+            print(f"SKIPPED lead: {'short link unresolved' if short else 'no link'} | {lead['title']} | {lead['company']}")
+            continue
         found = lead_problems(lead)
         if found:
             bad += 1
@@ -696,6 +749,67 @@ def cmd_check(a):
     return 1 if bad or not files else 0
 
 
+def undamage(value):
+    """value with every string that was UTF-8 read as cp1252 ("Ã¼" for "ü") restored; other strings stay."""
+    if isinstance(value, str):
+        try:
+            return value.encode("cp1252").decode("utf-8")
+        except UnicodeError:  # real text: its umlauts aren't valid UTF-8 bytes
+            return value
+    if isinstance(value, list):
+        return [undamage(v) for v in value]
+    if isinstance(value, dict):
+        return {k: undamage(v) for k, v in value.items()}
+    return value
+
+
+def cmd_repair(a):
+    import appdirs
+    import atomic
+    import ledger
+    done = "WOULD REPAIR" if a.dry_run else "REPAIRED"
+    ads = [f for f in sorted(ads_dir().glob("*.json")) if f != tasks_file()]
+    files = 0
+    for f in ads + [d / "ad.json" for _, d in appdirs.iter_folders() if (d / "ad.json").exists()]:
+        name = f.relative_to(ledger.ROOT).as_posix()
+        try:
+            old = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError as e:
+            print(f"SKIPPED {name}: can't be read as UTF-8 JSON ({type(e).__name__})")
+            continue
+        new = undamage(old)
+        if new == old:
+            continue
+        if problems(new):
+            print(f"SKIPPED {name}: not a valid extract ({problems(new)[0]})")
+            continue
+        files += 1
+        if not a.dry_run:
+            atomic.write_text(f, json.dumps(new, ensure_ascii=False, indent=1) + "\n")
+        print(f"{done} {name}: {new['title']} | {new['company']}")
+    rows, changed = ledger.load(), 0
+    by_key = {r["key"]: r for r in rows}
+    for r in rows:
+        new = {k: undamage(r[k]) for k in ("company", "title", "note")}
+        if all(r[k] == v for k, v in new.items()):
+            continue
+        key = ledger.make_key(new["company"], new["title"])
+        other = by_key.get(key, r)
+        if other is not r:
+            print(f"CLASH   two ledger rows for {key}; neither is changed:")
+            for x in (r, other):
+                print(f"        {x['first_seen']} {x['verdict']} {x['score']} | {x['company']} | {x['title']} | {x['url']}")
+            continue
+        changed += 1
+        r.update(new, key=key)
+        by_key[key] = r
+        print(f"{done} ledger row: {r['company']} | {r['title']}")
+    if changed and not a.dry_run:
+        ledger.save(rows)
+    print(f"{files} file(s) and {changed} ledger row(s) {'to repair' if a.dry_run else 'repaired'}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -715,10 +829,12 @@ def main():
     e.add_argument("url")
     c = sub.add_parser("check")
     c.add_argument("paths", nargs="+")
+    rep = sub.add_parser("repair")
+    rep.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     return {"pending": cmd_pending, "add": cmd_add, "save": cmd_save, "read": cmd_read, "attach": cmd_attach, "endpoint": cmd_endpoint,
-            "check": cmd_check}[a.cmd](a)
+            "check": cmd_check, "repair": cmd_repair}[a.cmd](a)
 
 
 if __name__ == "__main__":

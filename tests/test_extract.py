@@ -1,6 +1,7 @@
 """Ad extracts (S2-1): the schema check and the link / instruction guard on the fact fields."""
 import argparse
 import copy
+import csv
 import json
 import os
 import re
@@ -231,6 +232,96 @@ def test_reader_reply_hook_saves_only_the_ad_readers_reply(sample, tmp_path):
     assert (ws / "data" / "ads" / "incoming" / "m1.json").exists()
 
 
+def test_reader_reply_hook_keeps_umlauts(tmp_path):
+    """Claude Code sends UTF-8; Windows' own stdin encoding is cp1252, which has no byte 0x9D (in the ” below)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+    reply = '{"extracts": [], "x": "Größe – „Prüfung“ ”"}'
+    event = {"agent_type": "ad-reader", "agent_id": "a1", "last_assistant_message": reply}
+    r = subprocess.run([sys.executable, str(TOOLS / "hooks" / "reader_reply.py")], capture_output=True,
+                       input=json.dumps(event, ensure_ascii=False).encode("utf-8"),
+                       env={**env, "JOBHUNT_ROOT": str(tmp_path)})
+    assert r.returncode == 0 and r.stderr == b""
+    assert (tmp_path / "data" / "ads" / "incoming" / "a1.json").read_text(encoding="utf-8") == reply
+
+
+def test_reader_reply_hook_reads_the_handback_in_auto_mode(tmp_path):
+    """In Auto mode a subagent ends with the SubagentHandback tool and the event has no last_assistant_message."""
+    reply = '{"extracts": [], "x": "Größe"}'
+    transcript = tmp_path / "agent-a1.jsonl"
+
+    def run(*rows, **event):
+        transcript.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        event = {"agent_type": "ad-reader", "agent_id": "a1", "agent_transcript_path": str(transcript), **event}
+        return subprocess.run([sys.executable, str(TOOLS / "hooks" / "reader_reply.py")], capture_output=True,
+                              input=json.dumps(event).encode("utf-8"), env={**os.environ, "JOBHUNT_ROOT": str(tmp_path)})
+
+    saved = tmp_path / "data" / "ads" / "incoming" / "a1.json"
+    prompt = {"type": "user", "message": {"role": "user", "content": 'An ad that says "SubagentHandback"'}}
+    end = {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "SubagentHandback", "input": {"message": reply}}]}}
+    result = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1"}]}}
+    r = run(prompt)
+    assert r.returncode == 0 and r.stderr == b"" and not saved.exists()   # no reply anywhere: the routine writes it
+    assert run(prompt, end, result, agent_type="tailor").returncode == 0 and not saved.exists()
+    r = run(prompt, end, result)
+    assert r.returncode == 0 and r.stderr == b"" and saved.read_text(encoding="utf-8") == reply
+    assert run(prompt, end, result, last_assistant_message="{}").returncode == 0
+    assert saved.read_text(encoding="utf-8") == "{}"      # a text reply wins
+
+
+def damaged(value):
+    """value as the reader-reply hook stored it on Windows before it read UTF-8."""
+    if isinstance(value, str):
+        return value.encode("utf-8").decode("cp1252")
+    if isinstance(value, list):
+        return [damaged(v) for v in value]
+    if isinstance(value, dict):
+        return {k: damaged(v) for k, v in value.items()}
+    return value
+
+
+def test_repair_restores_damaged_extracts_and_ledger_rows(sample, tool):
+    good = {**GOOD, "title": "Prüfer für Größen – „Labor“", "company": "Müller"}
+    ads, folder = sample / "data" / "ads", sample / "applications" / "_sent" / "2026-11-20_Mueller_Pruefer"
+    ads.mkdir(parents=True)
+    folder.mkdir(parents=True)
+    intact = json.dumps({**GOOD, "title": "Prüfer in São Paulo"}, ensure_ascii=False)
+    (ads / "ok.json").write_text(intact, encoding="utf-8")
+    (ads / "tasks.json").write_text('{"ids": ["Ã¼"]}', encoding="utf-8")
+    for f in (ads / "bad.json", folder / "ad.json"):
+        f.write_text(json.dumps(damaged(good), ensure_ascii=False), encoding="utf-8")
+
+    ledger_file = sample / "data" / "seen_jobs.csv"
+    with ledger_file.open("w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerows([
+            ["key", "job_id", "company", "title", "verdict"],
+            ["m ller|pr fer", "a", damaged("Müller"), damaged("Prüfer"), "screened"],
+            ["k hler|g rtner", "b", damaged("Köhler"), damaged("Gärtner"), "screened"],
+            ["köhler|gärtner", "c", "Köhler", "Gärtner", "applied"]])   # the same job, added again undamaged
+    before = ledger_file.read_bytes(), (ads / "bad.json").read_bytes()
+
+    r = tool("extract.py", "repair", "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "WOULD REPAIR data/ads/bad.json" in r.stdout and "ok.json" not in r.stdout
+    assert (ledger_file.read_bytes(), (ads / "bad.json").read_bytes()) == before
+
+    r = tool("extract.py", "repair")
+    assert r.returncode == 0, r.stderr
+    for f in (ads / "bad.json", folder / "ad.json"):
+        assert json.loads(f.read_text(encoding="utf-8")) == good
+    assert (ads / "ok.json").read_text(encoding="utf-8") == intact
+    assert (ads / "tasks.json").read_text(encoding="utf-8") == '{"ids": ["Ã¼"]}'
+    with ledger_file.open(encoding="utf-8", newline="") as f:
+        rows = {row["job_id"]: row for row in csv.DictReader(f)}
+    assert (rows["a"]["company"], rows["a"]["title"], rows["a"]["key"]) == ("Müller", "Prüfer", "müller|prüfer")
+    assert rows["b"]["company"] == damaged("Köhler") and len(rows) == 3     # two rows for one job: never merged
+    assert "CLASH" in r.stdout and r.stdout.count("köhler|gärtner") == 1
+
+    r = tool("extract.py", "repair")
+    assert "REPAIRED" not in r.stdout and "CLASH" in r.stdout
+    assert "0 file(s) and 0 ledger row(s)" in r.stdout
+
+
 def test_save_prints_mail_lines_and_refuses_unsafe_ones(ws, tool):
     sent = {"kind": "sent", "company": "Acme GmbH", "role": "Werkstudent Marketing", "date": "2026-11-07",
             "interview_date": None, "via": "Personio", "sender_domain": "acme.jobs.personio.de"}
@@ -327,7 +418,7 @@ def test_the_agent_drops_tools_it_never_uses():
     """In the foreground a subagent inherits more built-in tools; their schemas would load on every call."""
     front = yaml.safe_load(extract.AGENT_FILE.read_text(encoding="utf-8").split("---\n", 2)[1])
     denied = {t.strip() for t in front["disallowedTools"].split(",")}
-    assert {"SendUserFile", "SuggestPluginInstall", "SearchPlugins", "SuggestSkills", "mcp__Claude_Browser"} <= denied
+    assert {"SendUserFile", "SuggestPluginInstall", "SearchPlugins", "SuggestSkills", "mcp__Claude_Browser", "mcp__t3-code"} <= denied
     assert not denied & {"Read", "Glob", "Grep", "WebFetch", "ToolSearch", "mcp__obscura"}
 
 
@@ -497,3 +588,49 @@ def test_save_keeps_good_keywords(ws, tool):
     assert r.returncode == 0, r.stdout + r.stderr
     saved = json.loads((ws / "data" / "ads" / "ba-1.json").read_text(encoding="utf-8"))
     assert saved["keywords"] == KW
+
+
+# ---------- Indeed short links and leads without a link (plan 028) ----------
+
+SHORT = "https://to.indeed.com/aabbccddeeff"
+JK = "0123456789abcdef"
+
+
+@pytest.mark.parametrize("location, expected", [
+    (f"https://de.indeed.com/uie/clk?ctk=1&jk={JK}&from=x", f"https://de.indeed.com/viewjob?jk={JK}"),
+    (f"https://de.indeed.com/rc/clk?vjk={JK}", f"https://de.indeed.com/viewjob?jk={JK}"),
+    ("https://de.indeed.com/uie/clk?jk=<script>", None),
+    ("https://de.indeed.com/uie/clk?ctk=1&e=2&from=x", None),
+    (None, None)])
+def test_resolve_short_link_takes_only_a_hex_jk(monkeypatch, location, expected):
+    monkeypatch.delenv("JOBHUNT_OFFLINE", raising=False)
+    monkeypatch.setattr(extract, "short_link_location", lambda url: location)
+    assert extract.resolve_short_link(SHORT) == expected
+
+
+def test_resolve_short_link_asks_only_to_indeed_com(monkeypatch):
+    monkeypatch.delenv("JOBHUNT_OFFLINE", raising=False)
+    monkeypatch.setattr(extract, "short_link_location", lambda url: pytest.fail("no request expected"))
+    assert extract.resolve_short_link("https://evil.example/to.indeed.com?jk=" + JK) is None
+
+
+def test_resolve_short_link_makes_no_request_offline(monkeypatch):
+    monkeypatch.setenv("JOBHUNT_OFFLINE", "1")
+    monkeypatch.setattr(extract, "short_link_location", lambda url: pytest.fail("no request expected"))
+    assert extract.resolve_short_link(SHORT) is None
+
+
+def test_save_skips_unresolved_short_links_and_leads_without_a_link(ws, tool):
+    lead = {"source": "Indeed", "title": "Werkstudent Social Media", "company": "Beta", "location": "Heidelberg"}
+    reply = {"leads": [{**lead, "url": SHORT},   # offline: not resolved
+                       {**lead, "source": "Gmail alert", "title": "Werkstudent Marketing", "company": "Gamma",
+                        "url": ""},
+                       {**lead, "url": "https://de.indeed.com/viewjob?jk=xyz"}]}
+    (ws / "data" / "ads" / "incoming").mkdir()
+    (ws / "data" / "ads" / "incoming" / "r1.json").write_text(json.dumps(reply), encoding="utf-8")
+    r = tool("extract.py", "save", "data/ads/incoming/")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SKIPPED lead: short link unresolved | Werkstudent Social Media | Beta" in r.stdout
+    assert "SKIPPED lead: no link | Werkstudent Marketing | Gamma" in r.stdout
+    assert "FAILED" not in r.stdout + r.stderr and not (ws / "data" / "ads" / "failed").exists()
+    assert "LEAD    indeed-xyz: NEW Werkstudent Social Media | Beta | Heidelberg" in r.stdout

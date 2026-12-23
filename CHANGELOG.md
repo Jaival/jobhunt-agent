@@ -13,6 +13,18 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 ## [Unreleased]
 
 ### Behaviour changes
+- A run that a scheduler starts in a git worktree of the workspace now works on the workspace itself, with the guard
+  on. Before, the guard was off in a worktree without `engine/`, and the readers' replies, and sometimes the whole
+  run's results, stayed in the worktree. When the workspace has worktrees, `setup_check.py --init` writes
+  `JOBHUNT_ROOT` and an additional directory into `.claude/settings.json`; you commit and push that file. Workspaces
+  without worktrees don't change.
+- `setup_check.py` stops when `JOBHUNT_ROOT` names a folder without a workspace (it was moved), instead of starting
+  the setup interview there.
+- Indeed short links (`to.indeed.com`) from the readers are no longer refused: `extract.py save` resolves each
+  one with a single HEAD request to Indeed (only the redirect's job key is used, no page is read) and adds the
+  job. A lead without a usable link (a job alert that gives none, or a short link that doesn't resolve) prints
+  `SKIPPED lead` instead of `FAILED`: the reply is no longer set aside and the reader task is not sent again.
+  The brief's Sources line counts these leads. With `JOBHUNT_OFFLINE=1` no request is made.
 - The daily run no longer ends early to report progress or ask a question: ROUTINE.md tells it that nobody reads
   its messages until it ends and that a message with no tool call ends the run. Before the final summary it checks
   that every step is done or skipped by its own rule and that no tailor subagent is still running. An action that
@@ -22,6 +34,32 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 - The brief's "Apply today" table holds the top 3 built jobs; other jobs built that day are listed under "Drafts
   waiting to be sent" with their personalise sentence and ATS match (ROUTINE.md step 5 and step 8 said different
   things).
+- The guard now lets the ad reader call only what it needs: reading files, web search and fetch, the Indeed job
+  tools and obscura's `browser_navigate`, `browser_markdown`, `browser_evaluate`, `browser_links` and
+  `browser_close`. Another browser or MCP server (for example the T3 Code one) is blocked and listed in the brief.
+  Both readers also no longer get the T3 Code tools. The reader's agent files are yours once installed: the guard
+  part applies to every workspace, the agent part when "update the engine" refreshes them.
+- The guard's leak check reads a hyphenated URL slug with words up to 40 characters (before: 30), so job links
+  with long German words are no longer blocked.
+- A ledger match by company and title now needs a company. A job without one matches by link or id only.
+- The brief's Sources line says whether the run had the obscura browser or WebFetch only.
+- LinkedIn and XING in the sources.md template: single job pages from alert emails, no search crawling. Your own
+  sources.md is not changed.
+- StepStone in the sources.md template: search pages without a ?... part, which its robots.txt disallows. The
+  search is no longer narrowed to the last 7 days, IT or English ads by the URL.
+- EnglishJobs.de is off in the sources.md template: its job pages mostly can't be read (bot checks, empty pages).
+- When git is set to sign commits and can't (nobody there to enter the PIN), the daily run lists the uncommitted run
+  under "Your actions" with the command to run. The engine never turns signing off; the next run's commit includes
+  the changes anyway.
+- The reviews follow the state, not the weekday: every run (weekends too) asks `outcomes.py` what is due. The weekly
+  review comes when the briefs of the last 7 days have none, so a missed Friday is made up at the next run. The CV
+  review comes when the last one is more than 13 days old, or after 5 rejections in 7 days that it didn't cover.
+  A new workspace gets its first reviews after a week.
+- New outcome review: after 20 applications sent without an interview, or 10 new rejections, the run writes
+  `reviews/<date>_outcome-review.md` and proposes one change under "Your actions". Nothing changes without your yes.
+- The daily search covers the days since the last full brief (3 to 14) instead of always 3, so a gap loses no ads.
+- The Arbeitsagentur search asks for 7, 14 or 28 days and drops the older ads itself. The API ignores other numbers,
+  so the old 3-day search got ads of every age and reached the page limit sooner. Expect a few more new jobs.
 
 ### Changed
 - The release eval runs on Sonnet (`eval_run.py run --model sonnet`), the model the readers are pinned to and the
@@ -29,6 +67,42 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 - `extract.py read` prints the model and the total cost of its `claude -p` calls.
 - The `status` skill no longer caps its reply at 15 lines; it gives a short at-a-glance summary.
 - Playbook section F's heading no longer refers to an earlier follow-up rule.
+
+### Added
+- Job boards without an API can be listed in code instead of by a model: `search.web` in config.yaml takes search
+  pages of StepStone (without a query string that its robots.txt disallows), GermanTechJobs and Stellenwerk, and
+  `search.web_careers: true` adds the
+  companies.md careers pages without an API endpoint. Both need the obscura browser (`search.obscura` when it
+  isn't on PATH) and are off until you set them. New jobs go to the ad reader by their link; listing pages use no
+  tokens. A page behind a bot check is reported as an error and left alone.
+- `outcomes.py` (reads only) counts what came of the sent applications: sent, rejected, interview, offer, no reply and
+  the days to an answer, for all and by role type, source, German level, ad language, score and ad age. Groups with
+  fewer than 10 answers get no rate. A line `**Change:** <date>, <sentence>` in an outcome review is measured: the
+  numbers before and after it. The next change waits until 20 applications were sent after it.
+- `search_jobs.py --days auto`: the days since the last full brief plus one, between 3 and 14.
+- `extract.py repair [--dry-run]` restores umlauts that earlier engines damaged on Windows in the saved ad extracts
+  and the ledger. A row whose repaired key another row already has is listed and left alone.
+
+### Fixed
+- On Windows, umlauts and other special characters in the readers' replies are stored correctly (before: "Ã¼" for
+  "ü"), so titles, keywords and ledger matches of German ads are right. A reply with certain characters, such as a
+  closing quotation mark, is no longer lost.
+- In Claude Code's Auto mode the readers' replies are saved by the hook too. Before, the hook found no reply there and
+  the daily run had to write each one out itself.
+- `history.py commit` prints `not committed: git could not sign (...)` and ends with exit code 1 when git can't sign
+  the commit, instead of a stack trace.
+- In the Claude app the guard no longer blocks the mail reader's Gmail searches. The app names the Gmail connector by
+  an id (`mcp__7d0bd227-...__search_threads`), and the guard looked for "gmail" in the name, so no mail was read.
+- The guard no longer blocks a tailor's `cat > job.md <<EOF` when the text names `engine/tools` in a `$(...)` and
+  contains a word like "M.Sc." (read as the PowerShell command `sc`). When the line is only
+  `cat > <file>.md|.txt|.csv|.json <<EOF` (or `<<'EOF'`), the heredoc's text is no longer checked as a command;
+  its `$(...)` and backticks still are. Any other heredoc is checked as code, as before. A variable set from `$(...)` is no longer
+  replaced by a cut-off part of it.
+
+### Migration
+- "update the engine" runs `extract.py repair` once, as a dry run first, and repairs after your yes.
+- Only when your scheduler uses git worktrees: after the update commit `.claude/`, and push it when the worktrees
+  start from a remote branch (SETUP.md, "Schedulers that use git worktrees").
 
 ## [2.0.1] - 2026-12-04: upgrade guide
 

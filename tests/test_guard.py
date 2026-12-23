@@ -110,6 +110,42 @@ BLOCKED_CALLS = [
     ("Bash", {"command": "python engine/tools/ledger.py show x `rm -rf engine/tools`"}, "changes engine/"),
     ("Bash", {"command": "python engine/tools/ledger.py add <<EOF\n$(rm -rf engine/tools)\nEOF"}, "changes engine/"),
     ("Bash", {"command": "python engine/tools/ledger.py show $((1<<2))\nrm -rf engine/tools\n2"}, "changes engine/"),
+    # a heredoc that cat copies is text, but its substitutions run, and piped on it is code
+    ("Bash", {"command": "cat > data/x.md <<EOF\nM.Sc.\n$(rm -rf engine/tools)\nEOF"}, "changes engine/"),
+    ("Bash", {"command": "cat > data/x.md <<EOF\nM.Sc.\n`rm -rf engine/tools`\nEOF"}, "changes engine/"),
+    ("Bash", {"command": "cat <<'EOF' | python -\nopen('engine/RULES.md', 'w')\nEOF"}, "changes engine/"),
+    ("Bash", {"command": "cat > engine/x.md <<'EOF'\nx\nEOF"}, "engine/"),
+    ("Bash", {"command": "cat > data/s.py <<'EOF'\nM.Sc.\nopen('engine/RULES.md', 'w')\nEOF\npython data/s.py"},
+     "changes engine/"),
+    ("Bash", {"command": "cd engine && cat <<EOF > RULES.md\n$(echo x)\nEOF"}, "engine/"),
+    ("Bash", {"command": "cat <<EOF > applications/../engine/RULES.md\n$(echo x)\nEOF"}, "engine/"),
+    ("Bash", {"command": "{\ncat <<'EOF'\nopen('engine/RULES.md', 'w')\nEOF\n} | python -"}, "changes engine/"),
+    ("Bash", {"command": "cat <<'EOF' \\\n| python -\nopen('engine/RULES.md', 'w')\nEOF"}, "changes engine/"),
+    ("Bash", {"command": "$(true; cat <<'EOF'\nrm -rf engine/tools\nEOF\n)"}, "changes engine/"),
+    ("Bash", {"command": "{\ncat <<'EOF' && echo ok > data/x.md\nopen('engine/RULES.md', 'w')\nEOF\n} | python -"},
+     "changes engine/"),
+    ("Bash", {"command": "cat > data/x.md <<EOF\n$(echo \")\" && rm -rf engine/tools)\nEOF"}, "changes engine/"),
+    ("Bash", {"command": "cat > data/x.md <<EOF\n$(case a in a) rm -rf engine/tools;; esac)\nEOF"}, "changes engine/"),
+    ("Bash", {"command": "cat > data/x.md <<EOF\n\\`\n`rm -rf engine/tools`\nEOF"}, "changes engine/"),
+    # second review (2026-12-15): only a plain `cat > file.md <<EOF` line makes the body text
+    ("Bash", {"command": "cat > data/x.md & python - <<'EOF'\nopen('engine/RULES.md', 'w')\nEOF"}, "engine/"),
+    ("Bash", {"command": "cat > data/x.md $(python - <<'EOF'\nopen('engine/RULES.md', 'w')\nEOF\n)"}, "engine/"),
+    ("Bash", {"command": "cat > data/x.md > >(python -) <<'EOF'\nopen('engine/RULES.md', 'w')\nEOF"}, "engine/"),
+    ("Bash", {"command": "{\ncat 2> data/x.md <<'EOF'\nopen('engine/RULES.md', 'w')\nEOF\n} | python -"}, "engine/"),
+    ("Bash", {"command": "{\ncat > data/x.md <<'EOF' >&2\nopen('engine/RULES.md', 'w')\nEOF\n} 2>&1 | python -"}, "engine/"),
+    ("Bash", {"command": "{\ncat <<'EOF' # > data/x.md\nopen('engine/RULES.md', 'w')\nEOF\n} | python -"}, "engine/"),
+    ("Bash", {"command": 'cat - <<\'EOF\' "> data/x.md ;" | python -\nopen(\'engine/RULES.md\', \'w\')\nEOF'}, "engine/"),
+    ("Bash", {"command": 'cat > "data/x.md .py" <<\'EOF\'\nopen(\'engine/RULES.md\', \'w\')\nEOF\npython "data/x.md .py"'}, "engine/"),
+    ("Bash", {"command": "cat > data/x.md >& data/s.py <<'EOF'\nopen('engine/RULES.md', 'w')\nEOF\npython data/s.py"}, "engine/"),
+    ("Bash", {"command": 'cat > data/x.md <<\\\nEOF\n$(rm -rf engine/tools)\nEOF'}, "engine/"),
+    ("Bash", {"command": 'cat > data/x.md <<\\\nEOF\nhi\nEOF\nrm -rf engine/tools'}, "engine/"),
+    ("Bash", {"command": 'cat > data/x.md <<"a\\"b"\nhi\na"b\nrm -rf engine/tools'}, "engine/"),
+    ("Bash", {"command": 'cat > data/x.md <<"a\\\\"\nhi\na\\\nrm -rf engine/tools'}, "engine/"),
+    ("Bash", {"command": 'cat > data/x.md <<EOF\n$(echo ${x%)} && rm -rf engine/tools)\nEOF'}, "engine/"),
+    ("Bash", {"command": 'cat > data/x.md <<OUTER\n$(cat <<INNER\n)\nINNER\nrm -rf engine/tools)\nOUTER'}, "engine/"),
+    ("Bash", {"command": 'p="$(true) engine/RULES.md"; rm $p'}, "engine/"),
+    ("Bash", {"command": 'p="`true` engine/RULES.md"; rm $p'}, "engine/"),
+    ("Bash", {"command": "D=$(pwd) && p=engine/RULES.md && rm $p"}, "changes engine/"),
     ("Bash", {"command": "python engine/tools/ledger.py add <<E\"O\"F\nx\nEOF\nrm -rf engine/tools"},
      "changes engine/"),
     ("Bash", {"command": "# it's\npython engine/tools/history.py commit\n# it's\nrm -rf engine/tools"},
@@ -184,6 +220,11 @@ ALLOWED_CALLS = [
     ("Bash", {"command": "python engine/tools/history.py commit"}),
     ("Bash", {"command": "touch data/x.txt\npython engine/tools/history.py commit"}),
     ("Bash", {"command": "cat > data/note.md <<'EOF'\nx\nEOF\npython engine/tools/ledger.py show Acme"}),
+    # a tailor's job.md: `M.Sc.` in the text isn't the `sc` alias, $V isn't cut to "$(python" (2026-12-15 run)
+    ("Bash", {"command": "cd applications/X && V=$(cd ../.. && python engine/tools/version.py) && cat > job.md <<EOF\n"
+                         "- **Engine:** $V\n| Enrolment | critical | M.Sc. CS |\n"
+                         "$(cd ../.. && python engine/tools/keywords.py check applications/X | tail -22)\nEOF\n"
+                         "cat > portal-answers.md <<'EOF'\nrm the old draft; see engine/RULES.md\nEOF"}),
     ("Bash", {"command": "python engine/tools/ledger.py set https://x.example.com --note \"a; rm engine/x\""}),
     ("Bash", {"command": "touch data/x.txt # don't\npython engine/tools/history.py commit"}),   # unbalanced quote
     ("Bash", {"command": "f=engine/templates/application_template.md; cp $f applications/X/application.md"}),
@@ -378,6 +419,37 @@ def test_launcher_runs_the_engine_guard_or_lets_calls_through(tmp_path):
     assert (ws / "data" / "guard.log").is_file()       # the workspace root comes from the engine's location
 
 
+def test_a_worktree_session_is_guarded_by_the_main_workspace(sample, tmp_path):
+    """The worktree has .claude/ but no engine/ (it is git-ignored); JOBHUNT_ROOT names the main workspace."""
+    session = tmp_path / "session"
+    hooks = ENGINE / "templates" / "workspace" / ".claude" / "hooks"
+    shutil.copytree(hooks, session / ".claude" / "hooks", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(TOOLS, sample / "engine" / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    env = {**os.environ, "JOBHUNT_ROOT": str(sample), "CLAUDE_PROJECT_DIR": str(session)}
+
+    def start(hook, **event):
+        return subprocess.run([sys.executable, str(session / ".claude" / "hooks" / hook)], env=env, encoding="utf-8",
+                              input=json.dumps({"session_id": "s", "cwd": str(session), **event}), capture_output=True)
+
+    def write(path):
+        return start("jobhunt_guard.py", tool_name="Write", tool_input={"file_path": str(path)}).returncode
+
+    def bash(command):
+        return start("jobhunt_guard.py", tool_name="Bash", tool_input={"command": command}).returncode
+
+    for path in (sample / "engine" / "x.py", sample / ".claude" / "settings.json", ".claude/settings.json",
+                 session / "engine" / "x.py"):
+        assert write(path) == 2, path
+    assert write(sample / "daily" / "2026-12-14.md") == 0
+    assert bash(f'cd "{sample.as_posix()}" && echo x > engine/x.py') == 2
+    assert bash("rm -rf .claude") == 2
+    assert bash(f'cd "{sample.as_posix()}" && python engine/tools/ledger.py check "a" "b"') == 0
+    assert json.loads((sample / "data" / "guard.json").read_text(encoding="utf-8"))["calls"] == 8
+    start("reader_reply.py", agent_type="ad-reader", agent_id="a1", last_assistant_message="{}")
+    assert (sample / "data" / "ads" / "incoming" / "a1.json").is_file()
+    assert not (session / "data").exists()
+
+
 def test_setup_check_proves_the_hook_starts(tool, sample):
     check = lambda: next(c for c in json.loads(tool("setup_check.py", "--init", "--json").stdout)["checks"]
                          if c["item"] == "guard hook starts and blocks")
@@ -520,6 +592,7 @@ NAVIGATION_URLS = [
     "http://www.frankenthal.de/benefits",
     "https://www.acme.com/jobs/WerkstudentMarketingKommunikationMannheim",
     "https://www.acme.com/jobs?id=12345678901234567890&ref=1234-5678-9012",
+    "https://www.stepstone.de/stellenangebote--Werkstudent-Marketing-Berlin-AG-Wirtschaftspruefungsgesellschaft--14607907-inline.html",
     "https://www.acme.com/jobs/koch",
     "https://www.acme.com/team/fischer-gruppe",
 ]
@@ -537,6 +610,13 @@ def test_navigation_keeps_real_job_urls_working(nav, url):
     ("mail-reader", "WebSearch", {"query": "jobs"}),
     ("mail-reader", "mcp__obscura__browser_navigate", {"url": "https://rest.arbeitsagentur.de/x"}),
     ("mail-reader", "mcp__claude_ai_Indeed__search_jobs", {"query": "x"}),
+    ("mail-reader", "mcp__679f2676-0000-4000-8000-000000000000__search_jobs", {"search": "x"}),
+    ("ad-reader", GMAIL_ID + "search_threads", {"query": "Bewerbung"}),
+    ("ad-reader", "mcp__t3-code__send_to_user", {"message": "x"}),
+    ("ad-reader", "mcp__t3-code__preview_navigate", {"url": "https://rest.arbeitsagentur.de/x"}),
+    ("ad-reader", "mcp__Claude_Browser__navigate", {"url": "https://rest.arbeitsagentur.de/x"}),
+    ("ad-reader", "mcp__obscura__browser_click", {"selector": "a"}),
+    ("ad-reader", "Bash", {"command": "ls"}),
 ])
 def test_each_reader_keeps_to_its_tools(guard, agent, tool, tool_input):
     assert blocked(guard(tool, _agent=agent, **tool_input), "reader")
@@ -545,7 +625,14 @@ def test_each_reader_keeps_to_its_tools(guard, agent, tool, tool_input):
 @pytest.mark.parametrize("agent, tool, tool_input", [
     ("mail-reader", "mcp__claude_ai_Gmail__search_threads", {"query": "Bewerbung newer_than:1d"}),
     ("mail-reader", "Read", {"file_path": "sources.md"}),
+    # the Claude app names the Gmail connector by an id (2026-12-15 run: every search was blocked)
+    ("mail-reader", GMAIL_ID + "search_threads", {"query": "Bewerbung newer_than:1d"}),
+    ("mail-reader", GMAIL_ID + "get_thread", {"threadId": "1"}),
     ("ad-reader", "mcp__claude_ai_Indeed__get_job_details", {"job_id": "abc"}),
+    ("ad-reader", "mcp__679f2676-0000-4000-8000-000000000000__search_jobs", {"search": "x"}),
+    ("ad-reader", "mcp__obscura__browser_navigate", {"url": "https://rest.arbeitsagentur.de/x"}),
+    ("ad-reader", "mcp__obscura__browser_markdown", {"max_chars": 12000}),
+    ("ad-reader", "mcp__obscura__browser_close", {}),
     (None, "mcp__claude_ai_Gmail__search_threads", {"query": "Bewerbung newer_than:1d"}),
 ])
 def test_reader_rules_do_not_block_the_right_tools(guard, agent, tool, tool_input):

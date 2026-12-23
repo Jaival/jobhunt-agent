@@ -160,9 +160,9 @@ class Index:
         if job_id and job_id in self.by_id:
             return self.by_id[job_id]
         key = make_key(company, title)
-        if key in self.by_key:
-            return self.by_key[key]
         comp = key.split("|")[0]
+        if comp and key in self.by_key:  # without a company, a title alone names no job
+            return self.by_key[key]
         words = title_words(title)
         for w, r in self.by_company.get(comp, []) if comp else []:
             if same_words(words, w):
