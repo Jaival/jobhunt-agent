@@ -89,8 +89,8 @@ Each one uses the same tools and checks as the daily run, so it can't send anyth
 You can also decide in the brief itself. Each daily brief starts with a **Decisions** checklist of at most 5 items:
 first the drafts to send today, then jobs to tailor and a question about a skill. Tick a box in the file (`- [x]`)
 and the next run does it with the same tools, and lists what it did under "Done from your decisions". To drop a
-draft, write `skip` instead of `sent` in its line before you tick it. A run tailors at most 2 jobs, and none while
-more than 5 drafts wait to be sent; tell Claude "tailor up to 4 jobs a day" to change that in your CLAUDE.md.
+draft, write `skip` instead of `sent` in its line before you tick it. A weekday run tailors every job that scores 70
+or more, without a limit.
 
 ## Requirements
 - Claude Desktop (Code tab) on a Claude plan that includes Claude Code, with a local scheduled task (Scheduled > New task > Only on this computer)
