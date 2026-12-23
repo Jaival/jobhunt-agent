@@ -26,6 +26,13 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   for a week: `extract.py pending` prints `SKIPPED <site>: N job(s) until <date>` instead of its task lines. After
   the week it hands out 3 of them, and the rest as soon as one is read. A job you name yourself
   (`tailor <url>`) is always tried. Before, every run asked for every such ad and failed.
+- The guard also checks script files: `python x.py`, `bash x.sh`, `./x.sh`, `node x.js` and `& x.ps1` get the checks
+  that inline code already had. Before, a script could write into engine/ or send CLAUDE.md to any site. A Python script
+  is judged by what it writes, runs and fetches, so a script that only runs the engine's tools or mentions "engine" in a
+  text passes. If a script of your own calls a site, add the site to sources.md. A script that opens a raw connection
+  (`socket`, `smtplib`, `http.client`) or is larger than 100 KB is blocked. Scripts in engine/, engine-new/ and
+  .claude/ aren't checked: a run can't change them. That is new for engine-new/ (the next engine during an update): only
+  the update's own commands add and remove it.
 - The daily run has the saved API ads (Arbeitsagentur, Arbeitnow, watchlist companies) read by `extract.py read`:
   headless `claude -p` calls without tools, 8 at a time, on Haiku. Before, the ad-reader subagent read them on Sonnet. It still
   reads pages and Indeed jobs, and every ad that `read` couldn't extract (no `claude` command on PATH, a usage limit).
@@ -115,6 +122,8 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   and the ledger. A row whose repaired key another row already has is listed and left alone.
 
 ### Fixed
+- The guard no longer fails on a command with a URL pattern such as `https://[^ ]+`. The error let the whole command
+  through unchecked.
 - In Auto mode a closing text after the ad reader's report is no longer saved in place of the report.
 - On Windows, umlauts and other special characters in the readers' replies are stored correctly (before: "Ã¼" for
   "ü"), so titles, keywords and ledger matches of German ads are right. A reply with certain characters, such as a

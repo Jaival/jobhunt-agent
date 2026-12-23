@@ -96,7 +96,8 @@ Starting points with no dependency, for parallel worktrees: 001, 002, 004, 006, 
 - API key header constant in `tools/search_jobs.py:48`: the job portal's public app key, not a secret.
 - `upgrade.py` does not verify tag signatures: the remote is the maintainer's own repository.
 - The workspace history holds personal files: by design, stated in the README; never pushed by the engine.
-- Scripts run as `python <file>` are not inspected by the guard: documented limit of the guard.
+- Scripts run as `python <file>` are not inspected by the guard: documented limit of the guard (closed in December 2026: it
+  reads script files).
 - A config bonus can lift a hard mismatch to 60: needs a non-default bonus of 27 points.
 - `never_write` entries are regexes, so `C++` matches any "c": documented as regexes; plan 007 fixes the comment only.
 - The "Thesis roles: email.md, no build" line in `tailor.md`: consistent with the builder (Thesis is not built).
