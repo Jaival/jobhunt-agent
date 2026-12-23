@@ -46,9 +46,9 @@ sys.exit(s.main())
 """
 
 
-def run(sample, plan):
+def run(sample, plan, script=SCRIPT):
     env = {**os.environ, "JOBHUNT_ROOT": str(sample), "PYTHONIOENCODING": "utf-8", "JOBHUNT_OFFLINE": "1"}
-    r = subprocess.run([sys.executable, "-c", SCRIPT, str(TOOLS), json.dumps(plan)], cwd=sample, env=env,
+    r = subprocess.run([sys.executable, "-c", script, str(TOOLS), json.dumps(plan)], cwd=sample, env=env,
                        capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
     data = json.loads((sample / "data" / "candidates.json").read_text(encoding="utf-8"))
@@ -94,6 +94,42 @@ def test_search_drops_a_job_added_by_link_once_the_ledger_has_it(sample):
     assert tool("ledger.py", "record", "--model", "m").returncode == 0
     run(sample, {"1": "ok"})
     assert not [j for j in candidates(sample) if j["url"] == MANUAL_URL]
+
+
+def add_leads(sample):
+    """The last run's candidates.json: a lead whose page was blocked, one never tried, and one the ledger knows."""
+    lead = dict(source="Gmail alert", company="Beta GmbH", location="Mannheim", posted="", role_type="Werkstudent",
+                seen=False, seen_as="")
+    jobs = [dict(lead, id="web-1", title="Werkstudent Vertrieb", key="beta|werkstudent vertrieb",
+                 url="https://www.linkedin.com/jobs/view/4300000001", read_error="blocked"),
+            dict(lead, id="indeed-2", title="Werkstudent Controlling", key="beta|werkstudent controlling",
+                 url="https://de.indeed.com/viewjob?jk=2"),
+            dict(lead, id="indeed-3", title="Werkstudent Einkauf", key="beta|werkstudent einkauf",
+                 url="https://de.indeed.com/viewjob?jk=3", seen=True)]
+    (sample / "data").mkdir(exist_ok=True)
+    (sample / "data" / "candidates.json").write_text(
+        json.dumps({"generated": "", "since": "", "status": {}, "jobs": jobs}), encoding="utf-8")
+
+
+def test_an_unread_lead_comes_back_for_one_more_run(sample):
+    add_leads(sample)
+    out, _, jobs = run(sample, {"1": "ok"})
+    assert set(jobs) == {"1", "web-1", "indeed-2"}
+    assert "read_error" not in jobs["web-1"]   # pending hands it out again
+    assert "2 unread job(s) kept for one more try (extract.py pending lists them), 0 dropped" in out
+    assert "Werkstudent Vertrieb" not in out   # the last run printed it
+    out, _, jobs = run(sample, {"1": "ok"})
+    assert set(jobs) == {"1"} and "0 unread job(s) kept" in out and "2 dropped after two runs" in out
+
+
+def test_an_unread_ad_outside_the_window_gets_one_more_run_with_its_details(sample):
+    run(sample, {"1": "500"})
+    source = SCRIPT.replace('in plan]', 'in plan if ref != "1"]')   # the search no longer returns ad 1
+    out, _, jobs = run(sample, {"1": "ok", "2": "ok"}, source)
+    assert set(jobs) == {"1", "2"} and "1 unread job(s) kept" in out
+    assert "detail_error" not in jobs["1"] and jobs["1"]["ad_file"] == "data/ads/ba-1.txt"
+    assert set(run(sample, {"1": "ok", "2": "ok"}, source)[2]) == {"2"}
+
 
 def test_names_itself_in_the_user_agent(sample):
     out, _, _ = run(sample, {"1": "ok"})

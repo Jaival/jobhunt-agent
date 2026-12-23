@@ -118,6 +118,17 @@ def test_skill_questions(tool, sample):
     ]
 
 
+def test_a_skill_question_that_skills_md_answers_isnt_asked_again(tool, sample):
+    (sample / "skills.md").write_text("| Skill | Status | Where | Aliases |\n|---|---|---|---|\n"
+                                      "| MS Excel | yes | coursework | Excel |\n| SQL | no | | |\n"
+                                      "| Agile | learning | | |\n", encoding="utf-8")
+    brief(sample, "2026-10-30", SKILLS)
+    out = tool("decisions.py", "--today", "2026-11-01").stdout.splitlines()
+    assert "DONE     skill Excel (skills.md says yes)" in out    # unticked, answered under its other name
+    assert "DONE     skill SQL (skills.md says no)" in out       # ticked with ?
+    assert "DO       skill Agile=yes Scrum sprints at Example Media" in out   # a new answer still counts
+
+
 def test_a_fix_line_carried_into_the_next_brief_gets_one_reason(tool, sample):
     brief(sample, "2026-10-30", SKILLS)
     fix = [line[9:] for line in tool("decisions.py", "--today", "2026-11-01").stdout.splitlines()
