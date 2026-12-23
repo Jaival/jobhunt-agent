@@ -415,6 +415,8 @@ def main():
                 continue
         elif j["seen"] or j["key"] in seen_keys or idx.find(j["company"], j["title"], j["url"], j["id"]):
             continue
+        elif extract.has_extract(j["id"]):  # read, but that run stopped before step 4 recorded it: a new job again
+            j.pop("carried", None)
         elif j.get("carried"):
             dropped += 1
             continue

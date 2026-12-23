@@ -122,6 +122,18 @@ def test_an_unread_lead_comes_back_for_one_more_run(sample):
     assert set(jobs) == {"1"} and "0 unread job(s) kept" in out and "2 dropped after two runs" in out
 
 
+def test_a_read_job_the_last_run_never_recorded_is_new_again(sample):
+    """That run stopped between the reader and step 4: the job must reach scoring, not only the ledger."""
+    add_leads(sample)
+    ads = sample / "data" / "ads"
+    ads.mkdir(parents=True, exist_ok=True)
+    (ads / "web-1.json").write_text(json.dumps(GOOD), encoding="utf-8")
+    for unread in ("1 unread job(s) kept", "0 unread job(s) kept"):   # it stays until the ledger has it
+        out, _, jobs = run(sample, {"1": "ok"})
+        assert "web-1" in jobs and "carried" not in jobs["web-1"] and unread in out
+        assert f"| {jobs['web-1']['url']}" in out   # its NEW line
+
+
 def test_an_unread_ad_outside_the_window_gets_one_more_run_with_its_details(sample):
     run(sample, {"1": "500"})
     source = SCRIPT.replace('in plan]', 'in plan if ref != "1"]')   # the search no longer returns ad 1
