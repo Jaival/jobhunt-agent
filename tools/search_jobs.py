@@ -402,13 +402,30 @@ def main():
                  seen=bool(hit), seen_as=f"{hit['first_seen']} {hit['verdict']} {hit['score']}".strip() if hit else "")
         jobs.append(j)
 
-    # jobs the candidate added by link (extract.py add) stay until the ledger has them
+    # The last run's jobs that this search didn't return and the ledger doesn't have: one added by link (extract.py
+    # add) stays until it does; any other (a reader's lead, an ad now outside the window) comes back for one more
+    # run, as the brief says, and is then dropped, so pages that never open don't pile up.
     have = {j["id"] for j in jobs} | {j["url"] for j in jobs}
+    kept = dropped = 0
     for j in extract.load_candidates()["jobs"]:
-        if (j.get("source") == "manual" and j["id"] not in have and j["url"] not in have
-                and j["url"] not in idx.by_url and j["id"] not in idx.by_id):
-            j.pop("read_error", None)   # like a searched job, it is tried again each run
-            jobs.append(j)
+        if j["id"] in have or j["url"] in have:
+            continue
+        if j.get("source") == "manual":
+            if j["url"] in idx.by_url or j["id"] in idx.by_id:
+                continue
+        elif j["seen"] or j["key"] in seen_keys or idx.find(j["company"], j["title"], j["url"], j["id"]):
+            continue
+        elif extract.has_extract(j["id"]):  # read, but that run stopped before step 4 recorded it: a new job again
+            j.pop("carried", None)
+        elif j.get("carried"):
+            dropped += 1
+            continue
+        else:
+            j["carried"] = True
+            kept += 1
+        for error in ("read_error", "detail_error"):  # tried again, like a searched job
+            j.pop(error, None)
+        jobs.append(j)
 
     new = [j for j in jobs if not j["seen"]]
     write(jobs, status, since)  # before the details, so a crash there can't lose the search
@@ -423,8 +440,12 @@ def main():
         for hit in s.get("page_limit", []):
             print(f"  WARNING page limit: {hit} results fetched; narrow the term or the radius, or run more often")
     print(f"\nIn scope: {len(jobs)} ({len(new)} new, {len(jobs) - len(new)} already seen). Written to {OUT.relative_to(ROOT)}\n")
+    if kept or dropped:
+        print(f"From the last run: {kept} unread job(s) kept for one more try (extract.py pending lists them), "
+              f"{dropped} dropped after two runs\n")
     for j in sorted(new, key=lambda j: (j["role_type"], j["posted"])):
-        print(new_line(j))
+        if not j.get("carried"):  # the last run printed it
+            print(new_line(j))
     return 0
 
 

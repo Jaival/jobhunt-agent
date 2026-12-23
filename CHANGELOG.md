@@ -13,6 +13,13 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 ## [Unreleased]
 
 ### Behaviour changes
+- A job that a run didn't read (its page was blocked, or the run never got to it) comes back in the next run, also
+  when it came from a job alert, Indeed or a listing page. Before, only API jobs still inside the search window came
+  back; the others were lost, although the brief said the next run would try them. After a second run without a
+  result the job is dropped, and the brief's Sources line says how many. Expect more reader tasks on the first run
+  after the update.
+- An open "Do you know ...?" question leaves the Decisions list when skills.md answers it, under this name or an
+  alias. Before, it stayed for 7 days unless you ticked it.
 - A run that a scheduler starts in a git worktree of the workspace now works on the workspace itself, with the guard
   on. Before, the guard was off in a worktree without `engine/`, and the readers' replies, and sometimes the whole
   run's results, stayed in the worktree. When the workspace has worktrees, `setup_check.py --init` writes

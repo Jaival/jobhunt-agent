@@ -326,7 +326,7 @@ def main():
                 n += 1
         save(idx.rows)
         print(f"recorded {n} new jobs, {len(idx.rows)} in ledger"
-              + (f"; {unread} unread job(s) left out, the next run tries them again" if unread else ""))
+              + (f"; {unread} unread job(s) left out, the next run tries them once more" if unread else ""))
         return 0
     if a.cmd == "set":
         r = idx.by_key.get(a.which) or idx.by_url.get(a.which) or idx.by_id.get(a.which)

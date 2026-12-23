@@ -13,7 +13,8 @@ The candidate ticks a box ([x]) in the file. The next run reads the newest earli
 section and prints one line per item:
 
     DO       <action> <target>   ticked: act through the same tools (ROUTINE.md step 1 says which)
-    DONE     <action> <target>   ticked and already acted on (in the log below): don't act again
+    DONE     <action> <target>   ticked and already acted on (in the log below), or a skill question that skills.md
+                                 answers by now: don't act again
     KEEP     <the line>          not ticked, open for less than 7 days: copy it unchanged into today's brief
     EXPIRED  <action> <target>   not ticked for 7 days: drop it (the brief's Details list it once)
     FIX      <the line> · <why>  a ticked skill question without a usable answer: copy it into today's brief
@@ -38,6 +39,7 @@ import datetime as dt
 import re
 import sys
 
+import keywords
 from config import ROOT
 
 DAILY = ROOT / "daily"
@@ -120,12 +122,17 @@ def plan(today, no_tailor=False, daily=DAILY, log=LOG):
         return None, []
     day, lines = found
     done = set(log.read_text(encoding="utf-8").splitlines()) if log.exists() else set()
+    rows = keywords.skill_rows()
+    groups = keywords.alias_groups(rows)
     out = []
     for ticked, action, target, since, line, answer in items(day, lines):
         if not SINCE.search(line):
             line += f" · since {since:%Y-%m-%d}"
         if ticked and f"{day:%Y-%m-%d} {action} {target}" in done:
             out.append(("DONE", f"{action} {target}"))
+        elif (action == "skill" and not (ticked and skill_answer(answer)[0])
+              and (known := keywords.answered(target, rows, groups))):
+            out.append(("DONE", f"skill {target} (skills.md says {known})"))
         elif ticked and action == "skill":
             status, where = skill_answer(answer)
             out.append(("DO", f"skill {target}={status} {where}".rstrip()) if status
