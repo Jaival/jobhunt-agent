@@ -22,6 +22,13 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   30 lines. "Skip the draft" lines are gone (write `skip` instead of `sent` in a draft's line; unsent drafts are
   still archived after 14 days), and `decisions.py` no longer carries over an unticked `sent` or `skip` line.
 - The brief's "Apply today" table holds the 3 best drafts that wait, not only the ones built that day.
+- The daily run scores and records its jobs with one command, `ledger.py score`: it writes one line per job to
+  data/scores.txt, and the command computes the fit scores, saves everything to the ledger and names each job that
+  still has no line. A scored job below 60 is saved as `skipped` (before, the run chose the verdict). Before, a run
+  called `score.py` and `ledger.py set` for every job or wrote a script for it.
+- The brief's lists "Skipped" and "Drafts waiting to be sent" come from the ledger and the tracker view: the new
+  `brief.py fill` writes them into the brief. "Student roles" and "Also worth a look" are now one table, "Scored 60+,
+  not tailored", with score, type, location, German level, posted age and note.
 - A site whose ads could not be read on 3 run days in a row (the Indeed connector, LinkedIn's job pages) is left out
   for a week: `extract.py pending` prints `SKIPPED <site>: N job(s) until <date>` instead of its task lines. After
   the week it hands out 3 of them, and the rest as soon as one is read. A job you name yourself
@@ -107,6 +114,8 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 
 ### Added
 - `eval_run.py run --reader-model`: another model for reading the ads than for judging them.
+- `sources.py status "<platform>=ok <counts>" ...` updates the Status column of several sources.md platforms in one
+  call. The daily run uses it.
 - Job boards without an API can be listed in code instead of by a model: `search.web` in config.yaml takes search
   pages of StepStone (without a query string that its robots.txt disallows), GermanTechJobs and Stellenwerk, and
   `search.web_careers: true` adds the
