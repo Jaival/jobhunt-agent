@@ -13,10 +13,10 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 ## [Unreleased]
 
 ### Behaviour changes
-- The daily run drafts less: at most 2 jobs per run (before: up to 6), and none while more than 5 drafts from the
-  last 14 days wait to be sent (before: 3 per run above 10 drafts). A job you tick under Decisions is still tailored.
-  CLAUDE.md can set other numbers ("tailor up to 4 jobs a day"). A good job that isn't tailored stays a candidate
-  for 7 days: the new command `ledger.py waiting` lists the jobs with a score of 70 or more and no draft yet.
+- The daily run has no limit on drafts: a weekday run tailors every job with a score of 70 or more and no hard
+  mismatch. Before, it tailored up to 6 per run, and 3 while more than 10 drafts waited to be sent. To set a limit
+  of your own, write it in your CLAUDE.md. A good job that a run didn't get to stays a candidate for 7 days: the new
+  command `ledger.py waiting` lists the jobs with a score of 70 or more and no draft yet.
 - The brief's Decisions list has at most 5 open items: first up to 3 drafts to send today, then jobs to tailor, then
   one skill question. Before, every new item was added and the open ones stayed for 7 days, so the list grew to about
   30 lines. "Skip the draft" lines are gone (write `skip` instead of `sent` in a draft's line; unsent drafts are
