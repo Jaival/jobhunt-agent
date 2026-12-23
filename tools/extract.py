@@ -16,6 +16,11 @@ page visit, so `read` extracts them with headless `claude -p` calls that have no
 The tasks handed out today (`pending`, `add`) are kept in data/ads/tasks.json: a reply may save an extract or
 mark an ad unreadable or gone only for a job it was asked about, so an injected page can't hide other jobs.
 
+A site that gave no ad on FAILED_DAYS run days (the Indeed connector, LinkedIn's job pages) isn't worth more calls:
+`pending` leaves its jobs out and prints a SKIPPED line, until RETRY_DAYS after its last failure. Then it hands out
+up to RETRY_ADS of them, and the rest once one of those was read. `save` counts the days in
+data/ads/failed_sites.json; an ad read from the site clears them. `add` (a job the user named) always hands out.
+
 Usage (from the workspace folder):
     python engine/tools/extract.py pending                the reader's task lines for every new job without an extract,
         and an `endpoint` task for each companies.md row without an Endpoint (not checked in the last 30 days)
@@ -105,6 +110,7 @@ RECHECK_DAYS = 30
 READ_MODEL = "haiku"
 READ_JOBS = 8  # `claude -p` calls at a time
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+FAILED_DAYS, RETRY_DAYS, RETRY_ADS = 3, 7, 3
 UNREADABLE = {"type": "object", "additionalProperties": False, "required": ["id", "url", "reason"],
               "properties": {"id": {"type": "string", "maxLength": 500}, "url": {"type": "string", "maxLength": 500},
                              "reason": {"type": "string", "maxLength": 200}}}
@@ -353,6 +359,54 @@ def pending(cands):
     return [j for j in cands["jobs"] if not j.get("seen") and not j.get("read_error") and not has_extract(j["id"])]
 
 
+def site(job):
+    """Where a job's ad is read from: "indeed" (the connector) or the domain of its page; None for a saved file or a
+    link without a domain name (an employer's link from the API can be anything, and this name is printed)."""
+    kind, where = how(job).split(" ", 1)
+    if kind != "url":
+        return "indeed" if kind == "indeed" else None
+    try:
+        host = urlparse(where).hostname or ""
+    except ValueError:
+        return None
+    return base_domain(host) if DOMAIN.fullmatch(host) else None
+
+
+def failed_sites_file():
+    return ads_dir() / "failed_sites.json"
+
+
+def load_failed_sites():
+    """{site: [run days on which it gave no ad, since the last ad it gave]}, oldest day first."""
+    try:
+        return json.loads(failed_sites_file().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def without_failed_sites(todo):
+    """(the jobs of todo to hand out, a SKIPPED line per site that is left out)."""
+    import datetime as dt
+    today, failed = dt.date.today(), load_failed_sites()
+    out, left = [], {}
+    for j in todo:
+        name = site(j)
+        days = failed.get(name) or []
+        if len(days) < FAILED_DAYS or j.get("source") == "manual":
+            out.append(j)
+        else:
+            left.setdefault(name, []).append(j)
+    lines = []
+    for name, jobs in left.items():
+        retry = dt.date.fromisoformat(failed[name][-1]) + dt.timedelta(days=RETRY_DAYS)
+        n = RETRY_ADS if retry <= today else 0
+        out += jobs[:n]
+        if jobs[n:]:
+            when = f"until one of the {n} above is read" if n else f"until {retry}"
+            lines.append(f"SKIPPED {name}: {len(jobs[n:])} job(s) {when} (no ad since {failed[name][0]})")
+    return out, lines
+
+
 def tasks_file():
     return ads_dir() / "tasks.json"
 
@@ -568,12 +622,14 @@ def read_text(job, text, model=None):
 # ---------- commands ----------
 
 def cmd_pending(a):
-    todo, find = pending(load_candidates()), endpoint_tasks()
+    todo, skipped = without_failed_sites(pending(load_candidates()))
+    find = endpoint_tasks()
     hand_out([j["id"] for j in todo], [company for company, _ in find])
     for j in todo:
         print(f"read {j['id']} | {how(j)} | {j['title']} | {j['company']} | {j['url']}")
     for company, page in find:
         print(f"endpoint | {company} | {page}")
+    print("\n".join(skipped), end="\n" if skipped else "")
     print(f"{len(todo)} ad(s) to read" + (f", {len(find)} endpoint(s) to find" if find else ""))
     return 0
 
@@ -628,6 +684,7 @@ def cmd_save(a):
 
 
 def save_reply(path):
+    import atomic
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:  # ValueError: bad JSON or bytes that aren't UTF-8
@@ -653,6 +710,9 @@ def save_reply(path):
             print("\n".join([f"FAILED  {ext.get('id', '?') if isinstance(ext, dict) else '?'}"] + [f"  {x}" for x in found]))
         else:
             print(store(ext, cands))
+    # a site that gave an ad today works, also when other jobs of it were unreadable
+    works = {site(j) for j in cands["jobs"] if j["id"] in tasks["ids"] and has_extract(j["id"])}
+    failed = {name: days for name, days in load_failed_sites().items() if name not in works}
     for lead in data.get("leads") or []:
         url = lead.get("url") if isinstance(lead, dict) else None
         short = isinstance(url, str) and url.startswith("https://to.indeed.com/")
@@ -681,6 +741,9 @@ def save_reply(path):
         job = next((j for j in cands["jobs"] if item["id"] in (j["id"], j["url"])), None)
         if job:
             job["read_error"] = item["reason"]
+            name = site(job)
+            if name and name not in works and item["reason"] != "gone" and tasks["date"] not in failed.get(name, []):
+                failed.setdefault(name, []).append(tasks["date"])
         print(f"CLOSED  {item['id']}: page gone" if item["reason"] == "gone"
               else f"UNREAD  {item['id']}: {item['reason']}")
     for item in data.get("endpoints") or []:
@@ -691,6 +754,7 @@ def save_reply(path):
         bad += line.startswith("FAILED")
         print("\n".join([line] + [f"  {x}" for x in found]))
     write_candidates(cands)
+    atomic.write_text(failed_sites_file(), json.dumps(failed, indent=1) + "\n")
     return 1 if bad else 0
 
 
@@ -831,7 +895,7 @@ def cmd_repair(a):
     import atomic
     import ledger
     done = "WOULD REPAIR" if a.dry_run else "REPAIRED"
-    ads = [f for f in sorted(ads_dir().glob("*.json")) if f != tasks_file()]
+    ads = [f for f in sorted(ads_dir().glob("*.json")) if f not in (tasks_file(), failed_sites_file())]
     files = 0
     for f in ads + [d / "ad.json" for _, d in appdirs.iter_folders() if (d / "ad.json").exists()]:
         name = f.relative_to(ledger.ROOT).as_posix()

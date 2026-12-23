@@ -22,6 +22,10 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   30 lines. "Skip the draft" lines are gone (write `skip` instead of `sent` in a draft's line; unsent drafts are
   still archived after 14 days), and `decisions.py` no longer carries over an unticked `sent` or `skip` line.
 - The brief's "Apply today" table holds the 3 best drafts that wait, not only the ones built that day.
+- A site whose ads could not be read on 3 run days in a row (the Indeed connector, LinkedIn's job pages) is left out
+  for a week: `extract.py pending` prints `SKIPPED <site>: N job(s) until <date>` instead of its task lines. After
+  the week it hands out 3 of them, and the rest as soon as one is read. A job you name yourself
+  (`tailor <url>`) is always tried. Before, every run asked for every such ad and failed.
 - The daily run has the saved API ads (Arbeitsagentur, Arbeitnow, watchlist companies) read by `extract.py read`:
   headless `claude -p` calls without tools, 8 at a time, on Haiku. Before, the ad-reader subagent read them on Sonnet. It still
   reads pages and Indeed jobs, and every ad that `read` couldn't extract (no `claude` command on PATH, a usage limit).
