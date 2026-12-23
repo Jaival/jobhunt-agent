@@ -24,7 +24,8 @@ Or, for a draft that already exists, a revise line (the `revise` skill):
 Then follow "Revise" below instead of the steps.
 
 ## Steps
-1. Read CLAUDE.md, projects.md, skills.md, engine/templates/application_template.md and cv/variants.yaml, and print the
+1. CLAUDE.md (with engine/RULES.md) is loaded at your start; Read it only if it is not in your context. Read
+   projects.md, skills.md, engine/templates/application_template.md and cv/variants.yaml, and print the
    playbook sections you use with `python engine/tools/playbook.py B C D`. Print the master CV with `python engine/tools/cv_map.py outline <master_cv from config.yaml>`
    and `python engine/tools/cv_map.py check` for the section and item names you can order.
 2. `python engine/tools/extract.py attach <id> applications/<folder>` copies the extract (ad.json) and, for API

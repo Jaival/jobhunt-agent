@@ -631,11 +631,13 @@ def cmd_read(a):
     cands = load_candidates()
     todo = [j for j in (pending(cands) if not a.ids else [j for j in cands["jobs"] if j["id"] in a.ids])
             if (ads_dir() / f"{file_stem(j['id'])}.txt").exists()]
-    bad = 0
+    bad, cost, models = 0, 0.0, set()
     for j in todo:
         text = (ads_dir() / f"{file_stem(j['id'])}.txt").read_text(encoding="utf-8")
         try:
-            ext, _, _ = read_text(j, text, a.model)
+            ext, model, call_cost = read_text(j, text, a.model)
+            cost += call_cost
+            models.add(model)
             ext = clean(ext)
         except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
             bad += 1
@@ -647,7 +649,7 @@ def cmd_read(a):
         bad += bool(found)
         print(store(ext, cands) if not found else "\n".join([f"FAILED  {j['id']}"] + [f"  {x}" for x in found]))
     write_candidates(cands)
-    print(f"{len(todo)} ad file(s) read")
+    print(f"{len(todo)} ad file(s) read" + (f" ({', '.join(sorted(models))}, ${cost:.2f})" if models else ""))
     return 1 if bad else 0
 
 
