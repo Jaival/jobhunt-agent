@@ -22,6 +22,17 @@ Usage (from the JobHunt folder):
                                                   (verdict "screened"; "closed" when its page is gone; jobs without
                                                   an extract - the reader couldn't read them or never got them -
                                                   stay out, so the next run tries again)
+    python engine/tools/ledger.py score [--model claude-opus-5-5]
+                                                  `record`, then the outcome of every new job in one go, from
+                                                  data/scores.txt, one line per job:
+                                                    <id> | skills=4 seniority=5 language=3 location=5 hours=4 | <note>
+                                                    <id> | skip | <reason>
+                                                  score.py computes each fit score with the job's extract; 60 or more
+                                                  = screened, below = skipped. A job without a line whose ad is closed
+                                                  (closed) or has role type Other (skipped) needs none. FAILED = a line
+                                                  that couldn't be used, MISSING = a new job without a line: correct
+                                                  the file and run it again. The file is deleted when neither is left
+                                                  A job that is already drafted or applied for keeps its row (KEPT)
     python engine/tools/ledger.py set <key|url|id>
                                --verdict screened|skipped|closed|tailored|applied|rejected|interview|offer
                                [--score 72] [--subscores skills=4 seniority=5 language=3 location=5 hours=4]
@@ -52,6 +63,8 @@ LEDGER = ROOT / "data" / "seen_jobs.csv"
 META = LEDGER.with_name("seen_jobs.meta.json")
 LEDGER_VERSION = 2
 CANDIDATES = ROOT / "data" / "candidates.json"
+SCORES = CANDIDATES.with_name("scores.txt")
+SCREENED_FROM = 60  # a lower fit score counts as skipped (ROUTINE.md step 8 lists it under "Skipped")
 FIELDS = ["key", "job_id", "source", "company", "title", "url", "first_seen", "verdict", "score", "note",
           "subscores", "engine_version", "model"]
 EXPIRES = {"screened", "skipped", "closed"}  # verdicts whose match expires; every other verdict stays seen
@@ -256,11 +269,118 @@ def first_url(text):
     return m.group(0) if m else ""
 
 
+# ---------- the run's new jobs ----------
+
+def record(idx, model):
+    """Add every job in candidates.json that isn't in the ledger; the summary line."""
+    import extract
+    n = unread = 0
+    for j in json.loads(CANDIDATES.read_text(encoding="utf-8"))["jobs"]:
+        error = j.get("read_error")
+        # not read (the reader failed, was missing or never got to it): not seen, the next run tries again
+        if (error and error != "gone") or (not error and not extract.has_extract(j["id"])):
+            unread += 1
+            continue
+        verdict = "closed" if error else "screened"
+        stamp = {"engine_version": version.version(), "model": model or "", "subscores": ""}
+        r = idx.match(j["company"], j["title"], j["url"], j["id"])
+        if r and idx.expired(r):  # seen again after the expiry: the same row starts over
+            old = f"seen {r['first_seen']} {r['verdict']} {r['score']}".strip()
+            r.update(job_id=j["id"], url=j["url"], first_seen=f"{dt.date.today():%Y-%m-%d}", verdict=verdict,
+                     score="", note=f"posted {j.get('posted') or '?'}; {old}", **stamp)
+            n += 1
+        elif not r:
+            idx.add(job_id=j["id"], source=j["source"], company=j["company"], title=j["title"], url=j["url"],
+                    verdict=verdict, note=f"posted {j.get('posted') or '?'}", **stamp)
+            n += 1
+    return (f"recorded {n} new jobs, {len(idx.rows)} in ledger"
+            + (f"; {unread} unread job(s) left out, the next run tries them once more" if unread else ""))
+
+
+def score_all(idx, model):
+    """The `score` command: record the new jobs, then apply data/scores.txt to them. Prints one line per job."""
+    import extract
+    settings = score.settings(CFG)
+    print(record(idx, model))
+    jobs = json.loads(CANDIDATES.read_text(encoding="utf-8"))["jobs"]
+    lines = [[p.strip() for p in line.split("|", 2)] for line in
+             (SCORES.read_text(encoding="utf-8-sig").splitlines() if SCORES.exists() else []) if line.strip()]
+    done, failed = {}, set()  # done: key of a ledger row -> the id whose line set it; failed: keys of rows
+    count, left = {"scored": 0, "skipped": 0, "closed": 0}, 0
+    # scores before skips: one job listed on two platforms is one row, and its score counts, not "skip: duplicate"
+    for which, *rest in sorted(lines, key=lambda parts: parts[1:2] == ["skip"]):
+        what, note = (rest + ["", ""])[:2]
+        job = next((j for j in jobs if which in (j["id"], j["url"])), None)
+        r = (idx.by_id.get(which) or idx.by_url.get(which)
+             or (idx.match(job["company"], job["title"], job["url"], job["id"]) if job else None))
+        job_id = job["id"] if job else r["job_id"] if r else which
+        try:
+            if not r:
+                raise ValueError("not in the ledger: unread, or a wrong id")
+            if r["key"] in done:
+                print(f"SAME    {which}: the same job as {done[r['key']]}, whose line counts")
+                continue
+            if r["verdict"] not in EXPIRES and (what == "skip" or r["score"]):
+                print(f"KEPT    {which}: already {r['verdict']}, nothing changed")
+                done[r["key"]] = which
+                continue
+            if what == "skip":
+                if not note:
+                    raise ValueError("a skipped job needs its reason: <id> | skip | <reason>")
+                verdict = "skipped"
+            else:
+                if not extract.has_extract(job_id):
+                    raise ValueError("no extract: a job is scored only after its ad was read")
+                ad = extract.load(job_id)
+                result = score.compute(score.parse(what.split()), settings, score.ad_text(ad))
+                verdict = "screened" if result["score"] >= SCREENED_FROM else "skipped"
+                if job and r["verdict"] in EXPIRES:      # of two copies, link and tailor the one that was scored
+                    r.update(job_id=job["id"], url=job["url"])
+                r.update(score=str(result["score"]),
+                         subscores=" ".join(f"{k}={result['subscores'][k]}" for k in score.CRITERIA))
+                print(f"SCORE {result['score']:<4}{which} | {ad['title']} | {ad['company']}"
+                      + "".join(f" | {label}: {', '.join(found)}" for label, found in
+                                (("hard mismatch", result["hard_mismatch"]), ("bonus", result["bonus"])) if found))
+        except ValueError as e:
+            left += 1
+            failed.add(r and r["key"])
+            print(f"FAILED  {which}: {e}")
+            continue
+        done[r["key"]] = which
+        count["skipped" if what == "skip" else "scored"] += 1
+        r.update(verdict=verdict if r["verdict"] in EXPIRES else r["verdict"],  # a draft or application stays one
+                 note=note or r["note"], model=model or r["model"], engine_version=version.version())
+    for j in jobs:
+        r = None if j.get("seen") or not extract.has_extract(j["id"]) else idx.match(j["company"], j["title"], j["url"], j["id"])
+        if not r or r["key"] in done or r["key"] in failed or r["verdict"] != "screened" or r["score"]:
+            continue
+        done[r["key"]] = j["id"]
+        ad = extract.load(j["id"])
+        if ad["closed"]:
+            r.update(verdict="closed", note="the ad is closed")
+            count["closed"] += 1
+        elif ad["role_type"] == "Other":
+            r.update(verdict="skipped", note="role type")
+            count["skipped"] += 1
+        else:
+            left += 1
+            print(f"MISSING {j['id']} | {ad['title']} | {ad['company']}")
+    save(idx.rows)
+    print(", ".join(f"{n} {what}" for what, n in count.items()))
+    if left:
+        print(f"{left} line(s) to correct or add in data/scores.txt: then run this command again")
+        return 1
+    SCORES.unlink(missing_ok=True)
+    return 0
+
+
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     rec = sub.add_parser("record")
     rec.add_argument("--model")
+    sub.add_parser("score").add_argument("--model")
     s = sub.add_parser("set")
     s.add_argument("which")
     s.add_argument("--verdict", required=True, choices=VERDICTS)
@@ -319,31 +439,12 @@ def main():
         print(f"backfill: {n} rows added, {len(idx.rows)} in ledger")
         return 0
     if a.cmd == "record":
-        import extract
-        cands = json.loads(CANDIDATES.read_text(encoding="utf-8"))
-        n = unread = 0
-        for j in cands["jobs"]:
-            error = j.get("read_error")
-            # not read (the reader failed, was missing or never got to it): not seen, the next run tries again
-            if (error and error != "gone") or (not error and not extract.has_extract(j["id"])):
-                unread += 1
-                continue
-            verdict = "closed" if error else "screened"
-            stamp = {"engine_version": version.version(), "model": a.model or "", "subscores": ""}
-            r = idx.match(j["company"], j["title"], j["url"], j["id"])
-            if r and idx.expired(r):  # seen again after the expiry: the same row starts over
-                old = f"seen {r['first_seen']} {r['verdict']} {r['score']}".strip()
-                r.update(job_id=j["id"], url=j["url"], first_seen=f"{dt.date.today():%Y-%m-%d}", verdict=verdict,
-                         score="", note=f"posted {j.get('posted') or '?'}; {old}", **stamp)
-                n += 1
-            elif not r:
-                idx.add(job_id=j["id"], source=j["source"], company=j["company"], title=j["title"], url=j["url"],
-                        verdict=verdict, note=f"posted {j.get('posted') or '?'}", **stamp)
-                n += 1
+        line = record(idx, a.model)
         save(idx.rows)
-        print(f"recorded {n} new jobs, {len(idx.rows)} in ledger"
-              + (f"; {unread} unread job(s) left out, the next run tries them once more" if unread else ""))
+        print(line)
         return 0
+    if a.cmd == "score":
+        return score_all(idx, a.model)
     if a.cmd == "set":
         r = idx.by_key.get(a.which) or idx.by_url.get(a.which) or idx.by_id.get(a.which)
         if not r:

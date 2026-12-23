@@ -29,7 +29,7 @@ def test_record_stamps_engine_and_model(ledger_mod, monkeypatch, tmp_path):
 def test_routine_and_tailor_ask_for_the_stamps():
     routine = (ENGINE / "ROUTINE.md").read_text(encoding="utf-8")
     assert "`engine 0.3.0 (a1b2c3d) · model <your model id>`" in routine        # brief header
-    assert "ledger.py record --model <your model id>" in routine
+    assert "ledger.py score --model <your model id>" in routine
     assert routine.count("--model <your model id>") >= 3                         # record, set (step 4), set tailored
     tailor = (permissions.TEMPLATE.parent / "agents" / "tailor.md").read_text(encoding="utf-8")
     assert "- **Engine:** <the output of\n   python engine/tools/version.py> · model <your model id>" in tailor

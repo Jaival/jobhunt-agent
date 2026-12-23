@@ -344,6 +344,11 @@ def has_extract(job_id):
     return path.exists() and not check_file(path)
 
 
+def load(job_id):
+    """The saved extract of a job that has one."""
+    return json.loads((ads_dir() / f"{file_stem(job_id)}.json").read_text(encoding="utf-8"))
+
+
 def how(job):
     """Where the reader finds a job's ad, as in its task line."""
     root = ads_dir().parent.parent
@@ -827,8 +832,7 @@ def cmd_show(a):
     jobs = [j for j in load_candidates()["jobs"]
             if (j["id"] in a.ids if a.ids else not j["seen"]) and has_extract(j["id"])]
     for j in jobs:
-        ad = json.loads((ads_dir() / f"{file_stem(j['id'])}.json").read_text(encoding="utf-8"))
-        print(shown(j, ad, asked=bool(a.ids)))
+        print(shown(j, load(j["id"]), asked=bool(a.ids)))
     print(f"{len(jobs)} job(s) with an extract")
     return 0
 
