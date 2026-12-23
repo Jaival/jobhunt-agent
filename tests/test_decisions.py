@@ -1,5 +1,5 @@
 """Decision inbox (S4-6): the brief's Decisions checklist; decisions.py turns ticked boxes into actions for the
-next run and carries unticked ones over for 7 days."""
+next run and carries open tailor and skill questions over for 7 days."""
 import re
 
 import pytest
@@ -44,6 +44,14 @@ def test_ticked_boxes_become_actions_and_open_ones_carry_over(tool, sample):
     ]
 
 
+def test_an_open_draft_line_isnt_carried_over(tool, sample):
+    """The drafts to send are picked again every day: a draft nobody ticked must not pile up in the list."""
+    brief(sample, "2026-10-30", "## Decisions\n- [ ] Mark as sent: a `sent 2026-10-30_Acme_Marketing`\n"
+          "- [ ] Skip the draft b `skip 2026-10-20_Beta_Sales`\n- [ ] Tailor c `tailor https://jobs.example/c`\n")
+    out = tool("decisions.py", "--today", "2026-10-31").stdout.splitlines()
+    assert out[1:] == ["KEEP     - [ ] Tailor c `tailor https://jobs.example/c` · since 2026-10-30"]
+
+
 def test_weekend_keeps_ticked_tailor_items_for_monday(tool, sample):
     brief(sample, "2026-10-30", BRIEF.replace("[ ] Tailor Acme", "[x] Tailor Acme"))
     out = tool("decisions.py", "--no-tailor", "--today", "2026-10-31").stdout.splitlines()
@@ -70,13 +78,14 @@ def test_unknown_action_stops_and_no_brief_is_no_decisions(tool, sample):
 
 
 def test_routine_line_forms_parse(tool, sample):
-    """The three line forms ROUTINE.md step 8 asks for are the ones decisions.py reads."""
+    """The line forms ROUTINE.md step 8 asks for are the ones decisions.py reads."""
     routine = (ENGINE / "ROUTINE.md").read_text(encoding="utf-8")
-    forms = re.findall(r"^  - `` (- \[ \] .*?) `` for each", routine, re.M)
+    forms = re.findall(r"^  \d\. .*?`` (- \[ \] .*?) ``", routine, re.M)
     assert len(forms) == 3
     brief(sample, "2026-10-31", "## Decisions\n" + "\n".join(f.replace("[ ]", "[x]") for f in forms) + "\n")
     out = tool("decisions.py", "--today", "2026-11-01").stdout.splitlines()
-    assert out[1:] == ["DO       tailor <url>", "DO       sent <folder>", "DO       skip <folder>"]
+    assert out[1:3] == ["DO       sent <folder>", "DO       tailor <url>"]
+    assert out[3].startswith("FIX      - [x] Do you know <term>?")
     assert "python engine/tools/decisions.py" in routine and "--no-tailor" in routine
 
 
@@ -85,9 +94,9 @@ def test_routine_line_forms_parse(tool, sample):
     ("- []", "KEEP"), ("- [  ]", "KEEP"),
 ])
 def test_odd_checkbox_spacing(tool, sample, box, kind):
-    brief(sample, "2026-10-31", f"## Decisions\n{box} Mark as sent: f `sent 2026-10-30_Acme_Marketing`\n")
+    brief(sample, "2026-10-31", f"## Decisions\n{box} Tailor Acme GmbH `tailor {URL}`\n")
     out = tool("decisions.py", "--today", "2026-11-01").stdout.splitlines()
-    assert out[1].startswith(kind) and (kind == "KEEP" or out[1] == "DO       sent 2026-10-30_Acme_Marketing")
+    assert out[1].startswith(kind) and (kind == "KEEP" or out[1] == f"DO       tailor {URL}")
 
 
 SKILLS = """## Decisions

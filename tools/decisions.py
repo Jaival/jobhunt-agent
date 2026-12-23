@@ -6,7 +6,7 @@ with its action in backticks, and may say since when it has been open:
     ## Decisions
     - [ ] Tailor Acme GmbH: Werkstudent Marketing (score 66) `tailor https://jobs.example/acme/1` · since 2026-10-28
     - [ ] Mark as sent: 2026-10-30_Acme_Marketing `sent 2026-10-30_Acme_Marketing`
-    - [ ] Skip the draft 2026-10-20_Beta_Sales (12 days old) `skip 2026-10-20_Beta_Sales`
+    - [ ] Mark as sent: 2026-10-20_Beta_Sales `skip 2026-10-20_Beta_Sales`      (the candidate wrote skip for sent)
     - [ ] Do you know Agile? (asked by Acme GmbH) `skill Agile=?`
 
 The candidate ticks a box ([x]) in the file. The next run reads the newest earlier brief that has a Decisions
@@ -15,9 +15,13 @@ section and prints one line per item:
     DO       <action> <target>   ticked: act through the same tools (ROUTINE.md step 1 says which)
     DONE     <action> <target>   ticked and already acted on (in the log below), or a skill question that skills.md
                                  answers by now: don't act again
-    KEEP     <the line>          not ticked, open for less than 7 days: copy it unchanged into today's brief
-    EXPIRED  <action> <target>   not ticked for 7 days: drop it (the brief's Details list it once)
+    KEEP     <the line>          a `tailor` or skill question not ticked, open for less than 7 days: today's brief may
+                                 ask it again (ROUTINE.md step 8 picks at most 5 items)
+    EXPIRED  <action> <target>   the same, not ticked for 7 days: drop it (the brief's Details list it once)
     FIX      <the line> · <why>  a ticked skill question without a usable answer: copy it into today's brief
+
+An unticked `sent` or `skip` line prints nothing: the run picks the drafts to send again every day, from the drafts
+that still wait.
 
 Actions: `tailor <url>` (tailor the job), `sent <folder>` (the candidate sent it: tracker row, folder to
 _sent/), `skip <folder>` (archive the draft), `skill <term>=<answer>` (a question about a skill an ad asks
@@ -139,6 +143,8 @@ def plan(today, no_tailor=False, daily=DAILY, log=LOG):
                        else ("FIX", f"{line.split(' · why: ')[0]} · why: {where}"))
         elif ticked and not (no_tailor and action == "tailor"):
             out.append(("DO", f"{action} {target}"))
+        elif not ticked and action in ("sent", "skip"):
+            continue
         elif ticked or (today - since).days < CARRY_DAYS:
             out.append(("KEEP", line))
         else:
