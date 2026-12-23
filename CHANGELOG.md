@@ -13,6 +13,15 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 ## [Unreleased]
 
 ### Behaviour changes
+- The daily run drafts less: at most 2 jobs per run (before: up to 6), and none while more than 5 drafts from the
+  last 14 days wait to be sent (before: 3 per run above 10 drafts). A job you tick under Decisions is still tailored.
+  CLAUDE.md can set other numbers ("tailor up to 4 jobs a day"). A good job that isn't tailored stays a candidate
+  for 7 days: the new command `ledger.py waiting` lists the jobs with a score of 70 or more and no draft yet.
+- The brief's Decisions list has at most 5 open items: first up to 3 drafts to send today, then jobs to tailor, then
+  one skill question. Before, every new item was added and the open ones stayed for 7 days, so the list grew to about
+  30 lines. "Skip the draft" lines are gone (write `skip` instead of `sent` in a draft's line; unsent drafts are
+  still archived after 14 days), and `decisions.py` no longer carries over an unticked `sent` or `skip` line.
+- The brief's "Apply today" table holds the 3 best drafts that wait, not only the ones built that day.
 - The daily run has the saved API ads (Arbeitsagentur, Arbeitnow, watchlist companies) read by `extract.py read`:
   headless `claude -p` calls without tools, 8 at a time, on Haiku. Before, the ad-reader subagent read them on Sonnet. It still
   reads pages and Indeed jobs, and every ad that `read` couldn't extract (no `claude` command on PATH, a usage limit).
@@ -48,9 +57,8 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
   RULES.md says needs your yes is skipped and listed under "Your actions", as before.
 - The daily run and the tailor no longer read CLAUDE.md again: Claude Code loads it (with RULES.md) at the start of
   the session, so ROUTINE.md and the tailor read it only when it is missing from their context.
-- The brief's "Apply today" table holds the top 3 built jobs; other jobs built that day are listed under "Drafts
-  waiting to be sent" with their personalise sentence and ATS match (ROUTINE.md step 5 and step 8 said different
-  things).
+- Jobs built that day which are not in the brief's "Apply today" table are listed under "Drafts waiting to be sent"
+  with their personalise sentence and ATS match (ROUTINE.md step 5 and step 8 said different things).
 - The guard now lets the ad reader call only what it needs: reading files, web search and fetch, the Indeed job
   tools and obscura's `browser_navigate`, `browser_markdown`, `browser_evaluate`, `browser_links` and
   `browser_close`. Another browser or MCP server (for example the T3 Code one) is blocked and listed in the brief.

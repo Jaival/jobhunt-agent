@@ -30,6 +30,9 @@ Usage (from the JobHunt folder):
                                                   (NEW, SEEN, or NEW (seen ..., expired))
     python engine/tools/ledger.py show <key|url|id|words>   one job's row (verdict, score, sub-scores, versions);
                                                   words match company and title, every match is listed
+    python engine/tools/ledger.py waiting [--min 70] [--days 7]   jobs scored --min or more that have no draft yet
+                                                  (verdict "screened", first seen less than --days days ago), best
+                                                  first, with the job's id and sub-scores for the tailor's task line
     python engine/tools/ledger.py backfill               seed from the tracker, application folders and daily briefs
 """
 import argparse
@@ -270,6 +273,9 @@ def main():
     c.add_argument("title")
     sh = sub.add_parser("show")
     sh.add_argument("which", nargs="+")
+    w = sub.add_parser("waiting")
+    w.add_argument("--min", type=int, default=70)
+    w.add_argument("--days", type=int, default=7)
     sub.add_parser("backfill")
     a = ap.parse_args()
     idx = Index(load())
@@ -296,6 +302,16 @@ def main():
         if not rows:
             print(f"NOT FOUND: no ledger row for '{which}'", file=sys.stderr)
             return 1
+        return 0
+    if a.cmd == "waiting":
+        since = f"{dt.date.today() - dt.timedelta(days=a.days):%Y-%m-%d}"
+        rows = [r for r in idx.rows if r["verdict"] == "screened" and r["first_seen"] > since
+                and r["score"].isdigit() and int(r["score"]) >= a.min]
+        for r in sorted(rows, key=lambda r: (int(r["score"]), r["first_seen"]), reverse=True):
+            print(f"{r['score']} | {r['job_id'] or '-'} | {r['company']} | {r['title']} | first seen {r['first_seen']} | "
+                  f"{r['url']} | {r['subscores'] or '-'} | {r['note']}")
+        if not rows:
+            print(f"no job with a score of {a.min} or more waits for a draft")
         return 0
     if a.cmd == "backfill":
         n = backfill(idx)
