@@ -28,6 +28,9 @@ Usage (from the workspace folder):
         found ATS endpoints into companies.md, prints a `MAIL` line per reply to an application (from a `list mail`
         task; nothing is stored; a `sent` mail from a sender the tool can't tie to the job or a known portal says
         `UNVERIFIED`); one line per item, exit 1 when one is invalid or the folder is empty
+    python engine/tools/extract.py show [<id> ...]         what scoring needs of the new jobs' extracts, a few lines per
+        job (no keywords and ad quotes: those stay in data/ads/<id>.json); a closed ad and a role type out of scope
+        get one line
     python engine/tools/extract.py endpoint "<company>" <https://...>
         write an ATS endpoint found by hand into the company's companies.md row (Personio, Ashby, Greenhouse or
         Lever API form only)
@@ -706,6 +709,43 @@ def cmd_read(a):
     return 1 if bad else 0
 
 
+def shown(job, ad, asked=False):
+    """The lines of one job for `show`: its facts, its requirements by importance, its tasks. asked: the job was
+    named by id, so its role type doesn't matter."""
+    if ad["closed"]:
+        return f"CLOSED  {job['id']} | {job['title']} | {job['company']} | {ad['closed_evidence'] or '-'}"
+    if ad["role_type"] == "Other" and not asked:
+        return f"OTHER   {job['id']} | {job['title']} | {job['company']}"
+    low, high = ad["hours_per_week"]["min"], ad["hours_per_week"]["max"]
+    hours = "-".join(f"{h:g}" for h in dict.fromkeys(h for h in (low, high) if h is not None))
+    facts = [ad["role_type"], f"ad in {ad['language']}", f"German {ad['german_required']}",
+             f"{hours} h/week" if hours else "hours not stated", f"start {ad['start'] or 'not stated'}",
+             f"{ad['duration_months']:g} months" if ad["duration_months"] else "duration not stated",
+             f"{ad['years_experience']:g}+ years of experience" if ad["years_experience"] else "no years asked",
+             *(["enrolment required"] if ad["enrolment_required"] else []),
+             *(["Pflichtpraktikum only"] if ad["mandatory_internship_only"] else []),
+             *([f"{len(ad['injection_text'])} injection attempt(s)"] if ad["injection_text"] else [])]
+    lines = [f"JOB     {job['id']} | {ad['title']} | {ad['company']}",
+             f"  {job['url']}",
+             f"  {ad['location'] or 'no location in the ad'} (remote: {ad['remote']}), posted {job.get('posted') or '?'}"
+             + (", location_check" if job.get("location_check") else ""),
+             "  " + ", ".join(facts)]
+    for level in ("critical", "high", "meaningful", "preferred"):
+        reqs = [r["requirement"] for r in ad["requirements"] if r["importance"] == level]
+        lines += [f"  {level}: {'; '.join(reqs)}"] if reqs else []
+    return "\n".join(lines + [f"  tasks: {'; '.join(ad['tasks'])}"])
+
+
+def cmd_show(a):
+    jobs = [j for j in load_candidates()["jobs"]
+            if (j["id"] in a.ids if a.ids else not j["seen"]) and has_extract(j["id"])]
+    for j in jobs:
+        ad = json.loads((ads_dir() / f"{file_stem(j['id'])}.json").read_text(encoding="utf-8"))
+        print(shown(j, ad, asked=bool(a.ids)))
+    print(f"{len(jobs)} job(s) with an extract")
+    return 0
+
+
 def cmd_attach(a):
     import appdirs
     folder = appdirs.find(a.folder)
@@ -821,6 +861,8 @@ def main():
     r = sub.add_parser("read")
     r.add_argument("ids", nargs="*")
     r.add_argument("--model")
+    sh = sub.add_parser("show")
+    sh.add_argument("ids", nargs="*")
     t = sub.add_parser("attach")
     t.add_argument("id")
     t.add_argument("folder")
@@ -833,7 +875,8 @@ def main():
     rep.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    return {"pending": cmd_pending, "add": cmd_add, "save": cmd_save, "read": cmd_read, "attach": cmd_attach, "endpoint": cmd_endpoint,
+    return {"pending": cmd_pending, "add": cmd_add, "save": cmd_save, "read": cmd_read, "show": cmd_show,
+            "attach": cmd_attach, "endpoint": cmd_endpoint,
             "check": cmd_check, "repair": cmd_repair}[a.cmd](a)
 
 
