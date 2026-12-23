@@ -65,8 +65,9 @@ def main():
     if event.get("stop_hook_active"):  # the "saved" this hook asked for
         return
     handback = handed_back(event["agent_transcript_path"]) if event.get("agent_transcript_path") else ""
-    if handback:  # the session has it already; a text after it is a closing word, not the reply
-        save(event, handback)
+    if handback.strip():  # the session has it already; a text after it is a closing word, not the reply
+        if not re.fullmatch(r"saved \(\d+ characters\)", handback):  # the PreToolUse entry saved the real one
+            save(event, handback)
         return
     reply = event.get("last_assistant_message") or ""
     if reply.strip():

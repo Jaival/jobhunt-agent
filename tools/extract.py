@@ -711,14 +711,18 @@ def cmd_read(a):
 
 def shown(job, ad, asked=False):
     """The lines of one job for `show`: its facts, its requirements by importance, its tasks. asked: the job was
-    named by id, so its role type doesn't matter."""
+    named by id, so its role type doesn't matter. The text comes from the extract, which passed problems(); the
+    listing's own fields didn't (search_jobs.py only checks them before it prints them), so its two are checked here."""
     if ad["closed"]:
-        return f"CLOSED  {job['id']} | {job['title']} | {job['company']} | {ad['closed_evidence'] or '-'}"
+        return f"CLOSED  {job['id']} | {ad['title']} | {ad['company']} | {ad['closed_evidence'] or '-'}"
     if ad["role_type"] == "Other" and not asked:
-        return f"OTHER   {job['id']} | {job['title']} | {job['company']}"
+        return f"OTHER   {job['id']} | {ad['title']} | {ad['company']}"
     low, high = ad["hours_per_week"]["min"], ad["hours_per_week"]["max"]
     hours = "-".join(f"{h:g}" for h in dict.fromkeys(h for h in (low, high) if h is not None))
-    place = ad["location"] or (f"{job['location']} (from the listing)" if job.get("location") else "no location in the ad")
+    listed = job.get("location")
+    place = ad["location"] or (f"{listed} (from the listing)" if listed and not text_problems({"location": listed})
+                               else "no location in the ad")
+    posted = job.get("posted") or ""
     facts = [ad["role_type"], f"ad in {ad['language']}", f"German {ad['german_required']}",
              f"{hours} h/week" if hours else "hours not stated", f"start {ad['start'] or 'not stated'}",
              f"{ad['duration_months']:g} months" if ad["duration_months"] else "duration not stated",
@@ -727,8 +731,8 @@ def shown(job, ad, asked=False):
              *(["Pflichtpraktikum only"] if ad["mandatory_internship_only"] else []),
              *([f"{len(ad['injection_text'])} injection attempt(s)"] if ad["injection_text"] else [])]
     lines = [f"JOB     {job['id']} | {ad['title']} | {ad['company']}",
-             f"  {job['url']}",
-             f"  {place}, remote: {ad['remote']}, posted {job.get('posted') or '?'}"
+             f"  {ad['url']}",
+             f"  {place}, remote: {ad['remote']}, posted {posted if DATE.fullmatch(posted) else '?'}"
              + (", location_check" if job.get("location_check") else ""),
              "  " + ", ".join(facts)]
     for level in ("critical", "high", "meaningful", "preferred"):
