@@ -12,6 +12,150 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29: cheaper runs, fewer lost jobs
+
+### Behaviour changes
+- The daily run has no limit on drafts: a weekday run tailors every job with a score of 70 or more and no hard
+  mismatch. Before, it tailored up to 6 per run, and 3 while more than 10 drafts waited to be sent. To set a limit
+  of your own, write it in your CLAUDE.md. A good job that a run didn't get to stays a candidate for 7 days: the new
+  command `ledger.py waiting` lists the jobs with a score of 70 or more and no draft yet.
+- The brief's Decisions list has at most 5 open items: first up to 3 drafts to send today, then jobs to tailor, then
+  one skill question. Before, every new item was added and the open ones stayed for 7 days, so the list grew to about
+  30 lines. "Skip the draft" lines are gone (write `skip` instead of `sent` in a draft's line; unsent drafts are
+  still archived after 14 days), and `decisions.py` no longer carries over an unticked `sent` or `skip` line.
+- The brief's "Apply today" table holds the 3 best drafts that wait, not only the ones built that day.
+- The daily run scores and records its jobs with one command, `ledger.py score`: it writes one line per job to
+  data/scores.txt, and the command computes the fit scores, saves everything to the ledger and names each job that
+  still has no line. A scored job below 60 is saved as `skipped` (before, the run chose the verdict). Before, a run
+  called `score.py` and `ledger.py set` for every job or wrote a script for it.
+- The brief's lists "Skipped" and "Drafts waiting to be sent" come from the ledger and the tracker view: the new
+  `brief.py fill` writes them into the brief. "Student roles" and "Also worth a look" are now one table, "Scored 60+,
+  not tailored", with score, type, location, German level, posted age and note.
+- A site whose ads could not be read on 3 run days in a row (the Indeed connector, LinkedIn's job pages) is left out
+  for a week: `extract.py pending` prints `SKIPPED <site>: N job(s) until <date>` instead of its task lines. After
+  the week it hands out 3 of them, and the rest as soon as one is read. A job you name yourself
+  (`tailor <url>`) is always tried. Before, every run asked for every such ad and failed.
+- The guard also checks script files: `python x.py`, `bash x.sh`, `./x.sh`, `node x.js` and `& x.ps1` get the checks
+  that inline code already had. Before, a script could write into engine/ or send CLAUDE.md to any site. A Python script
+  is judged by what it writes, runs and fetches, so a script that only runs the engine's tools or mentions "engine" in a
+  text passes. If a script of your own calls a site, add the site to sources.md. A script that opens a raw connection
+  (`socket`, `smtplib`, `http.client`) or is larger than 100 KB is blocked. Scripts in engine/, engine-new/ and
+  .claude/ aren't checked: a run can't change them. That is new for engine-new/ (the next engine during an update): only
+  the update's own commands add and remove it.
+- The daily run has the saved API ads (Arbeitsagentur, Arbeitnow, watchlist companies) read by `extract.py read`:
+  headless `claude -p` calls without tools, 8 at a time, on Haiku. Before, the ad-reader subagent read them on Sonnet. It still
+  reads pages and Indeed jobs, and every ad that `read` couldn't extract (no `claude` command on PATH, a usage limit).
+  `extract.py read --model sonnet` reads them on Sonnet as before. The comparison is in
+  docs/research/haiku-reader-2026-12-23.md.
+- The readers' replies stay out of the daily run's own session: the reader-reply hook saves each one and the session
+  gets the word "saved". The run then reads the jobs with the new `extract.py show`, which prints what scoring needs
+  in about a fifth of the size. The hook now also runs on the SubagentHandback tool (Auto mode); "update the engine"
+  adds that entry to `.claude/settings.json`. Without the entry, or when a reply can't be saved, the session gets the
+  whole reply as before.
+- A job that a run didn't read (its page was blocked, or the run never got to it) comes back in the next run, also
+  when it came from a job alert, Indeed or a listing page. Before, only API jobs still inside the search window came
+  back; the others were lost, although the brief said the next run would try them. After a second run without a
+  result the job is dropped, and the brief's Sources line says how many. Expect more reader tasks on the first run
+  after the update.
+- An open "Do you know ...?" question leaves the Decisions list when skills.md answers it, under this name or an
+  alias. Before, it stayed for 7 days unless you ticked it.
+- A run that a scheduler starts in a git worktree of the workspace now works on the workspace itself, with the guard
+  on. Before, the guard was off in a worktree without `engine/`, and the readers' replies, and sometimes the whole
+  run's results, stayed in the worktree. When the workspace has worktrees, `setup_check.py --init` writes
+  `JOBHUNT_ROOT` and an additional directory into `.claude/settings.json`; you commit and push that file. Workspaces
+  without worktrees don't change.
+- `setup_check.py` stops when `JOBHUNT_ROOT` names a folder without a workspace (it was moved), instead of starting
+  the setup interview there.
+- Indeed short links (`to.indeed.com`) from the readers are no longer refused: `extract.py save` resolves each
+  one with a single HEAD request to Indeed (only the redirect's job key is used, no page is read) and adds the
+  job. A lead without a usable link (a job alert that gives none, or a short link that doesn't resolve) prints
+  `SKIPPED lead` instead of `FAILED`: the reply is no longer set aside and the reader task is not sent again.
+  The brief's Sources line counts these leads. With `JOBHUNT_OFFLINE=1` no request is made.
+- The daily run no longer ends early to report progress or ask a question: ROUTINE.md tells it that nobody reads
+  its messages until it ends and that a message with no tool call ends the run. Before the final summary it checks
+  that every step is done or skipped by its own rule and that no tailor subagent is still running. An action that
+  RULES.md says needs your yes is skipped and listed under "Your actions", as before.
+- The daily run and the tailor no longer read CLAUDE.md again: Claude Code loads it (with RULES.md) at the start of
+  the session, so ROUTINE.md and the tailor read it only when it is missing from their context.
+- Jobs built that day which are not in the brief's "Apply today" table are listed under "Drafts waiting to be sent"
+  with their personalise sentence and ATS match (ROUTINE.md step 5 and step 8 said different things).
+- The guard now lets the ad reader call only what it needs: reading files, web search and fetch, the Indeed job
+  tools and obscura's `browser_navigate`, `browser_markdown`, `browser_evaluate`, `browser_links` and
+  `browser_close`. Another browser or MCP server (for example the T3 Code one) is blocked and listed in the brief.
+  Both readers also no longer get the T3 Code tools. The reader's agent files are yours once installed: the guard
+  part applies to every workspace, the agent part when "update the engine" refreshes them.
+- The guard's leak check reads a hyphenated URL slug with words up to 40 characters (before: 30), so job links
+  with long German words are no longer blocked.
+- A ledger match by company and title now needs a company. A job without one matches by link or id only.
+- The brief's Sources line says whether the run had the obscura browser or WebFetch only.
+- LinkedIn and XING in the sources.md template: single job pages from alert emails, no search crawling. Your own
+  sources.md is not changed.
+- StepStone in the sources.md template: search pages without a ?... part, which its robots.txt disallows. The
+  search is no longer narrowed to the last 7 days, IT or English ads by the URL.
+- EnglishJobs.de is off in the sources.md template: its job pages mostly can't be read (bot checks, empty pages).
+- When git is set to sign commits and can't (nobody there to enter the PIN), the daily run lists the uncommitted run
+  under "Your actions" with the command to run. The engine never turns signing off; the next run's commit includes
+  the changes anyway.
+- The reviews follow the state, not the weekday: every run (weekends too) asks `outcomes.py` what is due. The weekly
+  review comes when the briefs of the last 7 days have none, so a missed Friday is made up at the next run. The CV
+  review comes when the last one is more than 13 days old, or after 5 rejections in 7 days that it didn't cover.
+  A new workspace gets its first reviews after a week.
+- New outcome review: after 20 applications sent without an interview, or 10 new rejections, the run writes
+  `reviews/<date>_outcome-review.md` and proposes one change under "Your actions". Nothing changes without your yes.
+- The daily search covers the days since the last full brief (3 to 14) instead of always 3, so a gap loses no ads.
+- The Arbeitsagentur search asks for 7, 14 or 28 days and drops the older ads itself. The API ignores other numbers,
+  so the old 3-day search got ads of every age and reached the page limit sooner. Expect a few more new jobs.
+
+### Changed
+- The release eval judges on Sonnet, the model the daily run usually uses, and reads the ads on Haiku
+  (`eval_run.py run --model sonnet --reader-model haiku`); compare only baselines recorded on the same models
+  (docs/RELEASING.md).
+- `extract.py read` prints the model and the total cost of its `claude -p` calls.
+- The `status` skill no longer caps its reply at 15 lines; it gives a short at-a-glance summary.
+- Playbook section F's heading no longer refers to an earlier follow-up rule.
+
+### Added
+- `eval_run.py run --reader-model`: another model for reading the ads than for judging them.
+- `sources.py status "<platform>=ok <counts>" ...` updates the Status column of several sources.md platforms in one
+  call. The daily run uses it.
+- Job boards without an API can be listed in code instead of by a model: `search.web` in config.yaml takes search
+  pages of StepStone (without a query string that its robots.txt disallows), GermanTechJobs and Stellenwerk, and
+  `search.web_careers: true` adds the
+  companies.md careers pages without an API endpoint. Both need the obscura browser (`search.obscura` when it
+  isn't on PATH) and are off until you set them. New jobs go to the ad reader by their link; listing pages use no
+  tokens. A page behind a bot check is reported as an error and left alone.
+- `outcomes.py` (reads only) counts what came of the sent applications: sent, rejected, interview, offer, no reply and
+  the days to an answer, for all and by role type, source, German level, ad language, score and ad age. Groups with
+  fewer than 10 answers get no rate. A line `**Change:** <date>, <sentence>` in an outcome review is measured: the
+  numbers before and after it. The next change waits until 20 applications were sent after it.
+- `search_jobs.py --days auto`: the days since the last full brief plus one, between 3 and 14.
+- `extract.py repair [--dry-run]` restores umlauts that earlier engines damaged on Windows in the saved ad extracts
+  and the ledger. A row whose repaired key another row already has is listed and left alone.
+
+### Fixed
+- The guard no longer fails on a command with a URL pattern such as `https://[^ ]+`. The error let the whole command
+  through unchecked.
+- In Auto mode a closing text after the ad reader's report is no longer saved in place of the report.
+- On Windows, umlauts and other special characters in the readers' replies are stored correctly (before: "Ã¼" for
+  "ü"), so titles, keywords and ledger matches of German ads are right. A reply with certain characters, such as a
+  closing quotation mark, is no longer lost.
+- In Claude Code's Auto mode the readers' replies are saved by the hook too. Before, the hook found no reply there and
+  the daily run had to write each one out itself.
+- `history.py commit` prints `not committed: git could not sign (...)` and ends with exit code 1 when git can't sign
+  the commit, instead of a stack trace.
+- In the Claude app the guard no longer blocks the mail reader's Gmail searches. The app names the Gmail connector by
+  an id (`mcp__7d0bd227-...__search_threads`), and the guard looked for "gmail" in the name, so no mail was read.
+- The guard no longer blocks a tailor's `cat > job.md <<EOF` when the text names `engine/tools` in a `$(...)` and
+  contains a word like "M.Sc." (read as the PowerShell command `sc`). When the line is only
+  `cat > <file>.md|.txt|.csv|.json <<EOF` (or `<<'EOF'`), the heredoc's text is no longer checked as a command;
+  its `$(...)` and backticks still are. Any other heredoc is checked as code, as before. A variable set from `$(...)` is no longer
+  replaced by a cut-off part of it.
+
+### Migration
+- "update the engine" runs `extract.py repair` once, as a dry run first, and repairs after your yes.
+- Only when your scheduler uses git worktrees: after the update commit `.claude/`, and push it when the worktrees
+  start from a remote branch (SETUP.md, "Schedulers that use git worktrees").
+
 ## [2.0.1] - 2026-12-04: upgrade guide
 
 ### Added
@@ -527,7 +671,8 @@ Config version 1.
 
 - IT job titles only (search_jobs.py), one fixed two-column table CV, Word on Windows for PDFs.
 
-[Unreleased]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.1...next
+[Unreleased]: https://github.com/Jaival/jobhunt-agent/compare/v2.1.0...next
+[2.1.0]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Jaival/jobhunt-agent/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/Jaival/jobhunt-agent/compare/v1.0.0...v1.1.0

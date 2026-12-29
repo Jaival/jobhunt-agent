@@ -1,4 +1,5 @@
 """Ledger matching: reposts count as seen, different jobs at the same company don't (S1-5)."""
+import datetime as dt
 import sys
 
 import pytest
@@ -87,6 +88,29 @@ def test_different_jobs_stay_different(ledger_mod, a, b):
     idx = ledger_mod.Index([])
     idx.add(company="Acme GmbH", title=a, url="https://example.org/a")
     assert idx.match("Acme", b) is None
+
+
+def test_waiting_lists_good_jobs_without_a_draft_best_first(ledger_mod, monkeypatch, capsys):
+    idx = ledger_mod.Index(ledger_mod.load())
+    today = dt.date.today()
+    for title, score, days, verdict in [("Marketing", 72, 0, "screened"), ("Sales", 88, 6, "screened"),
+                                        ("Finance", 69, 0, "screened"), ("Logistics", 95, 7, "screened"),
+                                        ("Support", 90, 1, "tailored"), ("Data", "", 0, "screened")]:
+        idx.add(company="Acme GmbH", title=title, url=f"https://example.org/{title}", score=score, verdict=verdict,
+                job_id=f"ba-{title}", subscores="skills=4 seniority=5 language=3 location=5 hours=4",
+                first_seen=f"{today - dt.timedelta(days=days):%Y-%m-%d}")
+    ledger_mod.save(idx.rows)
+
+    def waiting(*args):
+        monkeypatch.setattr(sys, "argv", ["ledger.py", "waiting", *args])
+        assert ledger_mod.main() == 0
+        rows = [line.split(" | ") for line in capsys.readouterr().out.splitlines() if " | " in line]
+        assert all(r[1] == f"ba-{r[3]}" and r[6].startswith("skills=4 ") for r in rows)   # the tailor's task line
+        return [r[3] for r in rows]
+
+    assert waiting() == ["Sales", "Marketing"]   # 7 days: decisions.py drops an open job on the same day
+    assert waiting("--min", "60", "--days", "8") == ["Logistics", "Sales", "Marketing", "Finance"]
+    assert waiting("--min", "99") == []
 
 
 def test_set_rejects_an_unknown_verdict(ledger_mod, monkeypatch, capsys):

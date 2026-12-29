@@ -123,6 +123,12 @@ def spellings(term, groups):
     return out
 
 
+def answered(term, rows, groups):
+    """The skills.md status of the term or an alias of it, or None."""
+    answers = {r["skill"].casefold(): r["status"] for r in rows}
+    return next((answers[s.casefold()] for s in spellings(term, groups) if s.casefold() in answers), None)
+
+
 def found(term, text, groups):
     return any(pattern(s).search(text) for s in spellings(term, groups))
 
@@ -201,11 +207,10 @@ def check(folder):
         master = ROOT / str(CFG.get("master_cv") or "")
         cv, cv_source = (docx_text(master) if master.is_file() else "") + "\n" + headline, "master CV"
     own, gaps = own_files()
-    answers = {r["skill"].casefold(): r["status"] for r in rows}
     out = []
     for k in terms:
         term = k["term"]
-        said = next((answers[s.casefold()] for s in spellings(term, groups) if s.casefold() in answers), None)
+        said = answered(term, rows, groups)
         if found(term, cv, groups):
             status = "cv"
         elif said == "no" or (said is None and found(term, gaps, groups) and not found(term, own, groups)):

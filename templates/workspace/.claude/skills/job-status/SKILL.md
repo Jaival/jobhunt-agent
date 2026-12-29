@@ -9,7 +9,7 @@ Read-only summary; don't search for jobs or run the daily routine. Run everythin
 2. `python engine/tools/tracker_to_md.py` (it only regenerates the views), then read tracker/applications.md and
    applications/INDEX.md.
 3. The newest daily/*.md: its first line, summary line and "Your actions".
-4. Reply in at most 15 lines:
+4. Reply with a short summary the candidate can read at a glance:
    - engine version and channel, and whether an update is available;
    - drafts to send: count, the oldest one's age, the top 3 by score with their folders;
    - sent and waiting for an answer: count; follow-ups due today or overdue;

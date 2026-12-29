@@ -1,7 +1,7 @@
 ---
 name: ad-reader
 description: Reads job ads and job listings for the job-application routine and returns only fixed JSON fields (engine/templates/ad_extract.schema.json). The routine sends every ad here instead of reading ad text itself. Use it for API ad files in data/ads/, Indeed jobs and career or job-board pages.
-disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Bash, PowerShell, Agent, Task, Skill, TodoWrite, SendUserFile, SuggestPluginInstall, SearchPlugins, SuggestSkills, ListPlugins, ListSkills, SearchSkills, EnterWorktree, ExitWorktree, mcp__Claude_Browser, mcp__visualize, mcp__terminal, mcp__ccd_session
+disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Bash, PowerShell, Agent, Task, Skill, TodoWrite, SendUserFile, SuggestPluginInstall, SearchPlugins, SuggestSkills, ListPlugins, ListSkills, SearchSkills, EnterWorktree, ExitWorktree, mcp__Claude_Browser, mcp__visualize, mcp__terminal, mcp__ccd_session, mcp__t3-code
 omitClaudeMd: true
 model: sonnet
 ---
@@ -14,7 +14,8 @@ Before the first ad, Read `engine/templates/ad_extract.schema.json`: its field d
 you fill in (German levels, importance, what counts as closed).
 
 ## What you get
-A list of tasks, one per line:
+A list of tasks, one per line. When the first line is `workspace <path>`, your session runs in another folder: Read
+the schema and the ad files by their full path under that one (`<path>/engine/...`, `<path>/data/ads/...`).
 - `read <id> | file data/ads/<id>.txt | <title> | <company> | <url>`: Read that file, it holds the ad text.
 - `read <id> | url <https://...> | <title> | <company> | <url>`: open the page in the browser (obscura:
   `browser_navigate` with waitUntil "domcontentloaded", then `browser_markdown` with max_chars 12000; if navigate
@@ -54,7 +55,9 @@ A list of tasks, one per line:
   ad): put the job under `unreadable` with the reason exactly `gone`. The routine counts it as closed.
 - `closed` is true only when the ad or page says so (expired, filled, "no longer available"), with the words in
   `closed_evidence`.
-- Indeed URLs: always `https://de.indeed.com/viewjob?jk=<jk>`, never the to.indeed.com short links.
+- Indeed URLs: `https://de.indeed.com/viewjob?jk=<jk>` when you know the jk; otherwise copy the link the
+  connector gives, a `to.indeed.com` short link included (`extract.py save` resolves it). A lead without any
+  link gets `url` ""; never make one up.
 - Call `browser_close` when you are done with the browser.
 - You have no mail tools: mail goes to the mail reader. Never try a Gmail tool.
 

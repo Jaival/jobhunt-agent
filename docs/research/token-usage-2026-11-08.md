@@ -121,6 +121,9 @@ Sessions: 3bd76a97 (13 Nov, scheduled, Sonnet) and 96a8ef89 (19 Nov, chat after 
 - 19 Nov chat [m]: main 47 calls on Opus, 2.6M cache reads, for one tailored job: keyword fixes, a hiring-panel
   screen, two fact checks, three rebuilds. Same shape as sink #1: edits after the run in a long main context.
 - P1: done in Unreleased (permission template denies unused Desktop tools; ad-reader drops unused tools).
+  Measured 2026-12-10 on the 2026-11-13 run (Claude Code 2.1.321): the denied built-ins left the deferred list,
+  but all 74 tools of the denied Desktop MCP servers stayed listed; first-call context 53.3k tokens (50-52k
+  before), so the < 40k target was not met (`audit/harness-audit-2026-12-10.md`, "Measurements 2026-12-10").
 - P2: done (foreground subagents). P3: replaced by the SubagentStop hook that saves reader replies (no re-typing).
 - New (plans 022–026): ad keywords in the extract + `keywords.py` so the tailor covers keywords without a chat;
   skill questions in the brief; `revise` skill so edits run in a fresh tailor context; subagents pinned to

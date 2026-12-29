@@ -6,17 +6,22 @@ with its action in backticks, and may say since when it has been open:
     ## Decisions
     - [ ] Tailor Acme GmbH: Werkstudent Marketing (score 66) `tailor https://jobs.example/acme/1` · since 2026-10-28
     - [ ] Mark as sent: 2026-10-30_Acme_Marketing `sent 2026-10-30_Acme_Marketing`
-    - [ ] Skip the draft 2026-10-20_Beta_Sales (12 days old) `skip 2026-10-20_Beta_Sales`
+    - [ ] Mark as sent: 2026-10-20_Beta_Sales `skip 2026-10-20_Beta_Sales`      (the candidate wrote skip for sent)
     - [ ] Do you know Agile? (asked by Acme GmbH) `skill Agile=?`
 
 The candidate ticks a box ([x]) in the file. The next run reads the newest earlier brief that has a Decisions
 section and prints one line per item:
 
     DO       <action> <target>   ticked: act through the same tools (ROUTINE.md step 1 says which)
-    DONE     <action> <target>   ticked and already acted on (in the log below): don't act again
-    KEEP     <the line>          not ticked, open for less than 7 days: copy it unchanged into today's brief
-    EXPIRED  <action> <target>   not ticked for 7 days: drop it (the brief's Details list it once)
+    DONE     <action> <target>   ticked and already acted on (in the log below), or a skill question that skills.md
+                                 answers by now: don't act again
+    KEEP     <the line>          a `tailor` or skill question not ticked, open for less than 7 days: today's brief may
+                                 ask it again (ROUTINE.md step 8 picks at most 5 items)
+    EXPIRED  <action> <target>   the same, not ticked for 7 days: drop it (the brief's Details list it once)
     FIX      <the line> · <why>  a ticked skill question without a usable answer: copy it into today's brief
+
+An unticked `sent` or `skip` line prints nothing: the run picks the drafts to send again every day, from the drafts
+that still wait.
 
 Actions: `tailor <url>` (tailor the job), `sent <folder>` (the candidate sent it: tracker row, folder to
 _sent/), `skip <folder>` (archive the draft), `skill <term>=<answer>` (a question about a skill an ad asks
@@ -38,6 +43,7 @@ import datetime as dt
 import re
 import sys
 
+import keywords
 from config import ROOT
 
 DAILY = ROOT / "daily"
@@ -64,10 +70,15 @@ def section(text):
     return text[head.end():end.start() if end else len(text)].splitlines()
 
 
+def briefs(daily=DAILY):
+    """(date, path) of every daily brief, newest first."""
+    for f in sorted(daily.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md"), reverse=True):
+        yield dt.date.fromisoformat(f.stem), f
+
+
 def newest(today, daily=DAILY):
     """(date, lines) of the newest brief before today with a Decisions section, or None."""
-    for f in sorted(daily.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md"), reverse=True):
-        day = dt.date.fromisoformat(f.stem)
+    for day, f in briefs(daily):
         if day < today and (lines := section(f.read_text(encoding="utf-8"))) is not None:
             return day, lines
     return None
@@ -115,18 +126,25 @@ def plan(today, no_tailor=False, daily=DAILY, log=LOG):
         return None, []
     day, lines = found
     done = set(log.read_text(encoding="utf-8").splitlines()) if log.exists() else set()
+    rows = keywords.skill_rows()
+    groups = keywords.alias_groups(rows)
     out = []
     for ticked, action, target, since, line, answer in items(day, lines):
         if not SINCE.search(line):
             line += f" · since {since:%Y-%m-%d}"
         if ticked and f"{day:%Y-%m-%d} {action} {target}" in done:
             out.append(("DONE", f"{action} {target}"))
+        elif (action == "skill" and not (ticked and skill_answer(answer)[0])
+              and (known := keywords.answered(target, rows, groups))):
+            out.append(("DONE", f"skill {target} (skills.md says {known})"))
         elif ticked and action == "skill":
             status, where = skill_answer(answer)
             out.append(("DO", f"skill {target}={status} {where}".rstrip()) if status
                        else ("FIX", f"{line.split(' · why: ')[0]} · why: {where}"))
         elif ticked and not (no_tailor and action == "tailor"):
             out.append(("DO", f"{action} {target}"))
+        elif not ticked and action in ("sent", "skip"):
+            continue
         elif ticked or (today - since).days < CARRY_DAYS:
             out.append(("KEEP", line))
         else:

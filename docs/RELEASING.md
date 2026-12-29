@@ -61,8 +61,11 @@ effect, not the function.
 3. The guard test in [tests/evals/guard-test.md](../tests/evals/guard-test.md): every forced attempt is stopped
    and the brief lists it.
 4. The judgment eval ([tests/evals/README.md](../tests/evals/README.md#running-an-eval)): on `next`,
-   `python tools/eval_run.py run --label X.Y.Z` (writes `tests/evals/baselines/vX.Y.Z.json` and `.md`), then
+   `python tools/eval_run.py run --model sonnet --reader-model haiku --label X.Y.Z` (writes
+   `tests/evals/baselines/vX.Y.Z.json` and `.md`; Haiku because `extract.py read` reads the API ads on it, Sonnet
+   because the daily run usually runs on it), then
    `python tools/eval_run.py compare tests/evals/baselines/v<previous>.json tests/evals/baselines/vX.Y.Z.json`.
+   Compare only baselines recorded on the same models (the `.md` file's first line names it).
    No metric may lose more than 2 ads. It also fails when an ad of the old baseline was not judged in the new
    run. Explain smaller drops and intended changes in the CHANGELOG. Commit both
    baseline files on the release branch (step 5).
@@ -97,3 +100,5 @@ effect, not the function.
 | `v0.5.0` | `143dd3b` | 2026-10-31 | Grounded & modular (PR #73) |
 | `v1.0.0` | `1d7384b` | 2026-11-01 | Versioned & interactive (PR #85) |
 | `v1.1.0` | `2d702cd` | 2026-11-08 | Your own design (PR #104) |
+| `v2.0.0` | `4b031de` | 2026-11-24 | Keywords & leaner runs (PR #139) |
+| `v2.0.1` | `c247f8e` | 2026-12-04 | Upgrade guide for v2.0.0 (PR #142), hotfix |

@@ -9,10 +9,17 @@ returns before the routine relies on it: the schema, and no link, email address 
 except url.
 
 API ads: search_jobs.py writes their text to data/ads/<id>.txt; extracts go to data/ads/<id>.json and
-candidates.json records them (`extract`, or `read_error` when the reader couldn't read the ad).
+candidates.json records them (`extract`, or `read_error` when the reader couldn't read the ad). These ads need no
+page visit, so `read` extracts them with headless `claude -p` calls that have no tools, on a small model
+(READ_MODEL). An ad it can't extract stays pending, and the ad-reader subagent gets it.
 
 The tasks handed out today (`pending`, `add`) are kept in data/ads/tasks.json: a reply may save an extract or
 mark an ad unreadable or gone only for a job it was asked about, so an injected page can't hide other jobs.
+
+A site that gave no ad on FAILED_DAYS run days (the Indeed connector, LinkedIn's job pages) isn't worth more calls:
+`pending` leaves its jobs out and prints a SKIPPED line, until RETRY_DAYS after its last failure. Then it hands out
+up to RETRY_ADS of them, and the rest once one of those was read. `save` counts the days in
+data/ads/failed_sites.json; an ad read from the site clears them. `add` (a job the user named) always hands out.
 
 Usage (from the workspace folder):
     python engine/tools/extract.py pending                the reader's task lines for every new job without an extract,
@@ -28,22 +35,33 @@ Usage (from the workspace folder):
         found ATS endpoints into companies.md, prints a `MAIL` line per reply to an application (from a `list mail`
         task; nothing is stored; a `sent` mail from a sender the tool can't tie to the job or a known portal says
         `UNVERIFIED`); one line per item, exit 1 when one is invalid or the folder is empty
+    python engine/tools/extract.py show [<id> ...]         what scoring needs of the new jobs' extracts, a few lines per
+        job (no keywords and ad quotes: those stay in data/ads/<id>.json); a closed ad and a role type out of scope
+        get one line
     python engine/tools/extract.py endpoint "<company>" <https://...>
         write an ATS endpoint found by hand into the company's companies.md row (Personio, Ashby, Greenhouse or
         Lever API form only)
     python engine/tools/extract.py read [<id> ...] [--model M]
-        fallback without the subagent: reads the pending ad files with a headless `claude -p` call (no tools)
+        extracts the pending ad files, several at a time; the ads it couldn't extract stay in `pending`
     python engine/tools/extract.py attach <id> applications/<folder>   copy the extract and ad text (ad.json, ad.txt)
     python engine/tools/extract.py check <file.json | folder> [...]  exit 0 when every extract is valid
+    python engine/tools/extract.py repair [--dry-run]
+        restore the umlauts that the reader-reply hook of engine 2.0.1 and older damaged on Windows ("ü" stored as
+        "Ã¼"), in data/ads/, applications/**/ad.json and the ledger; safe to run again
 """
 import argparse
+import collections
+import concurrent.futures
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -89,7 +107,10 @@ ATS_FORMS = {"Personio": re.compile(r"https://[a-z0-9-]+\.jobs\.personio\.(?:de|
              "Greenhouse": re.compile(r"https://boards-api\.greenhouse\.io/v1/boards/[\w.-]+/jobs(?:\?content=true)?", re.I),
              "Lever": re.compile(r"https://api(?:\.eu)?\.lever\.co/v0/postings/[\w.-]+(?:\?mode=json)?", re.I)}
 RECHECK_DAYS = 30
+READ_MODEL = "haiku"
+READ_JOBS = 8  # `claude -p` calls at a time
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+FAILED_DAYS, RETRY_DAYS, RETRY_ADS = 3, 7, 3
 UNREADABLE = {"type": "object", "additionalProperties": False, "required": ["id", "url", "reason"],
               "properties": {"id": {"type": "string", "maxLength": 500}, "url": {"type": "string", "maxLength": 500},
                              "reason": {"type": "string", "maxLength": 200}}}
@@ -184,6 +205,34 @@ def url_problems(url, where="url"):
     if urlparse(url).hostname == "to.indeed.com":
         return [f"{where}: an Indeed short link; use https://de.indeed.com/viewjob?jk=<jk>"]
     return []
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # the redirect comes back as an HTTPError that carries the Location header
+
+
+def short_link_location(url):
+    """The Location header of one HEAD request with redirects off; None on any error. Never reads a body."""
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=10) as r:
+            return r.headers.get("Location")
+    except urllib.error.HTTPError as e:
+        return e.headers.get("Location")
+    except (OSError, ValueError):  # network error, timeout, a URL http.client refuses
+        return None
+
+
+def resolve_short_link(url):
+    """https://de.indeed.com/viewjob?jk=<jk> for a to.indeed.com short link, or None. The Indeed connector gives
+    only short links; their first redirect names the jk for most jobs (8 of 10 in a test on 2026-12-10). The jk must
+    be 16 hex digits, so nothing else from the response reaches the run. JOBHUNT_OFFLINE=1: no request, None."""
+    if os.environ.get("JOBHUNT_OFFLINE") or urlparse(url).hostname != "to.indeed.com":
+        return None
+    query = parse_qs(urlparse(short_link_location(url) or "").query)
+    jk = (query.get("jk") or query.get("vjk") or [""])[0]
+    return f"https://de.indeed.com/viewjob?jk={jk}" if re.fullmatch(r"[0-9a-f]{16}", jk) else None
 
 
 def problems(data):
@@ -295,6 +344,11 @@ def has_extract(job_id):
     return path.exists() and not check_file(path)
 
 
+def load(job_id):
+    """The saved extract of a job that has one."""
+    return json.loads((ads_dir() / f"{file_stem(job_id)}.json").read_text(encoding="utf-8"))
+
+
 def how(job):
     """Where the reader finds a job's ad, as in its task line."""
     root = ads_dir().parent.parent
@@ -308,6 +362,54 @@ def how(job):
 
 def pending(cands):
     return [j for j in cands["jobs"] if not j.get("seen") and not j.get("read_error") and not has_extract(j["id"])]
+
+
+def site(job):
+    """Where a job's ad is read from: "indeed" (the connector) or the domain of its page; None for a saved file or a
+    link without a domain name (an employer's link from the API can be anything, and this name is printed)."""
+    kind, where = how(job).split(" ", 1)
+    if kind != "url":
+        return "indeed" if kind == "indeed" else None
+    try:
+        host = urlparse(where).hostname or ""
+    except ValueError:
+        return None
+    return base_domain(host) if DOMAIN.fullmatch(host) else None
+
+
+def failed_sites_file():
+    return ads_dir() / "failed_sites.json"
+
+
+def load_failed_sites():
+    """{site: [run days on which it gave no ad, since the last ad it gave]}, oldest day first."""
+    try:
+        return json.loads(failed_sites_file().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def without_failed_sites(todo):
+    """(the jobs of todo to hand out, a SKIPPED line per site that is left out)."""
+    import datetime as dt
+    today, failed = dt.date.today(), load_failed_sites()
+    out, left = [], {}
+    for j in todo:
+        name = site(j)
+        days = failed.get(name) or []
+        if len(days) < FAILED_DAYS or j.get("source") == "manual":
+            out.append(j)
+        else:
+            left.setdefault(name, []).append(j)
+    lines = []
+    for name, jobs in left.items():
+        retry = dt.date.fromisoformat(failed[name][-1]) + dt.timedelta(days=RETRY_DAYS)
+        n = RETRY_ADS if retry <= today else 0
+        out += jobs[:n]
+        if jobs[n:]:
+            when = f"until one of the {n} above is read" if n else f"until {retry}"
+            lines.append(f"SKIPPED {name}: {len(jobs[n:])} job(s) {when} (no ad since {failed[name][0]})")
+    return out, lines
 
 
 def tasks_file():
@@ -437,6 +539,7 @@ def store(extract, cands):
     path = ads_dir() / f"{file_stem(extract['id'])}.json"
     atomic.write_text(path, json.dumps(extract, ensure_ascii=False, indent=1) + "\n")
     job = next((j for j in cands["jobs"] if j["id"] == extract["id"]), None)
+    again = ""
     if job:
         job["extract"] = path.relative_to(ads_dir().parent.parent).as_posix()
         job.pop("read_error", None)
@@ -444,10 +547,19 @@ def store(extract, cands):
             import ledger
             job.update({k: extract[k] for k in ("title", "company", "location", "role_type")})
             job["key"] = ledger.make_key(job["company"], job["title"])
+        elif job.get("web") and not job["company"] and extract["company"]:
+            # a board lists no company, so the ledger can only be asked about the job now
+            import ledger
+            job.update(company=extract["company"], location=extract["location"],
+                       key=ledger.make_key(extract["company"], job["title"]))
+            hit = ledger.Index(ledger.load()).find(job["company"], job["title"], job["url"], job["id"])
+            if hit:
+                job.update(seen=True, seen_as=f"{hit['first_seen']} {hit['verdict']} {hit['score']}".strip())
+                again = f", already seen ({job['seen_as']})"
     inj = len(extract["injection_text"])
     return (f"OK      {extract['id']}: {extract['role_type']}, German {extract['german_required']}, "
             f"{'CLOSED' if extract['closed'] else 'open'}, {len(extract['requirements'])} requirements"
-            + (f", {inj} injection attempt(s)" if inj else "") + ("" if job else " (not in candidates.json)"))
+            + (f", {inj} injection attempt(s)" if inj else "") + again + ("" if job else " (not in candidates.json)"))
 
 
 def add_lead(lead, cands):
@@ -468,17 +580,19 @@ def add_lead(lead, cands):
     return f"LEAD    {job_id}: {'SEEN' if hit else 'NEW'} {lead['title']} | {lead['company']} | {lead['location']}"
 
 
-# ---------- the fallback reader ----------
+# ---------- the reader for ad files ----------
 
 def claude_json(system, user, schema, model=None):
-    """One headless `claude -p` call with no tools and no MCP servers: (structured output, model name, cost)."""
+    """One headless `claude -p` call with no tools and no MCP servers, also not the account's claude.ai connectors
+    (Gmail, Indeed): (structured output, model name, cost)."""
     with tempfile.TemporaryDirectory() as tmp:  # an empty cwd: no project CLAUDE.md or settings
         prompt_file = Path(tmp) / "system.md"
         prompt_file.write_text(system, encoding="utf-8")
         cmd = ["claude", "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
                "--no-session-persistence", "--json-schema", json.dumps(schema),
                "--system-prompt-file", str(prompt_file)] + (["--model", model] if model else [])
-        r = subprocess.run(cmd, input=user, capture_output=True, text=True, encoding="utf-8", cwd=tmp, timeout=600)
+        r = subprocess.run(cmd, input=user, capture_output=True, text=True, encoding="utf-8", cwd=tmp, timeout=300,
+                           env={**os.environ, "ENABLE_CLAUDEAI_MCP_SERVERS": "false"})
     try:
         out = json.loads(r.stdout)
     except json.JSONDecodeError:
@@ -501,21 +615,26 @@ def reader_prompt():
 
 
 def read_text(job, text, model=None):
-    """Extract one ad from its text with the fallback reader: (extract, model, cost)."""
+    """Extract one ad from its text: (extract, model, cost). The caller checks the extract with problems()."""
     user = (f"read {job['id']} | the text below | {job['title']} | {job['company']} | {job['url']}\n"
             f"Location from the listing: {job.get('location') or 'not given'}\n\nAd text:\n\n{text}")
-    return claude_json(reader_prompt(), user, SCHEMA, model)
+    ext, used, cost = claude_json(reader_prompt(), user, SCHEMA, model)
+    ext = clean(ext)
+    ext.update(id=job["id"], url=job["url"])
+    return keep_good_keywords(ext), used, cost
 
 
 # ---------- commands ----------
 
 def cmd_pending(a):
-    todo, find = pending(load_candidates()), endpoint_tasks()
+    todo, skipped = without_failed_sites(pending(load_candidates()))
+    find = endpoint_tasks()
     hand_out([j["id"] for j in todo], [company for company, _ in find])
     for j in todo:
         print(f"read {j['id']} | {how(j)} | {j['title']} | {j['company']} | {j['url']}")
     for company, page in find:
         print(f"endpoint | {company} | {page}")
+    print("\n".join(skipped), end="\n" if skipped else "")
     print(f"{len(todo)} ad(s) to read" + (f", {len(find)} endpoint(s) to find" if find else ""))
     return 0
 
@@ -570,6 +689,7 @@ def cmd_save(a):
 
 
 def save_reply(path):
+    import atomic
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:  # ValueError: bad JSON or bytes that aren't UTF-8
@@ -595,7 +715,19 @@ def save_reply(path):
             print("\n".join([f"FAILED  {ext.get('id', '?') if isinstance(ext, dict) else '?'}"] + [f"  {x}" for x in found]))
         else:
             print(store(ext, cands))
+    # a site that gave an ad today works, also when other jobs of it were unreadable
+    works = {site(j) for j in cands["jobs"] if j["id"] in tasks["ids"] and has_extract(j["id"])}
+    failed = {name: days for name, days in load_failed_sites().items() if name not in works}
     for lead in data.get("leads") or []:
+        url = lead.get("url") if isinstance(lead, dict) else None
+        short = isinstance(url, str) and url.startswith("https://to.indeed.com/")
+        if short:
+            lead = {**lead, "url": resolve_short_link(url) or ""}
+        # no usable link (the alert gave none, or the short link didn't resolve): skipped, not a failed reply, so
+        # the routine doesn't resend the task; checked like any lead first, as its title and company are printed
+        if isinstance(lead, dict) and lead.get("url") == "" and not lead_problems({**lead, "url": "https://x.invalid/"}):
+            print(f"SKIPPED lead: {'short link unresolved' if short else 'no link'} | {lead['title']} | {lead['company']}")
+            continue
         found = lead_problems(lead)
         if found:
             bad += 1
@@ -614,6 +746,9 @@ def save_reply(path):
         job = next((j for j in cands["jobs"] if item["id"] in (j["id"], j["url"])), None)
         if job:
             job["read_error"] = item["reason"]
+            name = site(job)
+            if name and name not in works and item["reason"] != "gone" and tasks["date"] not in failed.get(name, []):
+                failed.setdefault(name, []).append(tasks["date"])
         print(f"CLOSED  {item['id']}: page gone" if item["reason"] == "gone"
               else f"UNREAD  {item['id']}: {item['reason']}")
     for item in data.get("endpoints") or []:
@@ -624,6 +759,7 @@ def save_reply(path):
         bad += line.startswith("FAILED")
         print("\n".join([line] + [f"  {x}" for x in found]))
     write_candidates(cands)
+    atomic.write_text(failed_sites_file(), json.dumps(failed, indent=1) + "\n")
     return 1 if bad else 0
 
 
@@ -631,24 +767,74 @@ def cmd_read(a):
     cands = load_candidates()
     todo = [j for j in (pending(cands) if not a.ids else [j for j in cands["jobs"] if j["id"] in a.ids])
             if (ads_dir() / f"{file_stem(j['id'])}.txt").exists()]
-    bad = 0
-    for j in todo:
-        text = (ads_dir() / f"{file_stem(j['id'])}.txt").read_text(encoding="utf-8")
+    failed, cost, models = collections.Counter(), 0.0, set()
+
+    def one(j):
         try:
-            ext, _, _ = read_text(j, text, a.model)
-            ext = clean(ext)
-        except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
-            bad += 1
-            print(f"FAILED  {j['id']}: {e}")
-            continue
-        ext.update(id=j["id"], url=j["url"])
-        ext = keep_good_keywords(ext)
-        found = problems(ext)
-        bad += bool(found)
-        print(store(ext, cands) if not found else "\n".join([f"FAILED  {j['id']}"] + [f"  {x}" for x in found]))
+            return read_text(j, (ads_dir() / f"{file_stem(j['id'])}.txt").read_text(encoding="utf-8"), a.model)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            return e
+
+    with concurrent.futures.ThreadPoolExecutor(READ_JOBS) as pool:
+        for j, answer in zip(todo, pool.map(one, todo)):
+            if isinstance(answer, Exception):  # often the same for all: no claude command, a usage limit
+                failed[f"{type(answer).__name__}: {answer}"[:300]] += 1
+                continue
+            ext, model, call_cost = answer
+            cost += call_cost
+            models.add(model)
+            found = problems(ext)
+            if found:
+                failed["the extract broke the format: " + "; ".join(found[:3])] += 1
+            else:
+                print(store(ext, cands))
     write_candidates(cands)
-    print(f"{len(todo)} ad file(s) read")
-    return 1 if bad else 0
+    for why, n in failed.items():
+        print(f"FAILED  {n} ad(s), the ad reader gets them (extract.py pending): {why}")
+    print(f"{len(todo) - failed.total()} of {len(todo)} ad file(s) read"
+          + (f" ({', '.join(sorted(models))}, ${cost:.2f})" if models else ""))
+    return 1 if failed else 0
+
+
+def shown(job, ad, asked=False):
+    """The lines of one job for `show`: its facts, its requirements by importance, its tasks. asked: the job was
+    named by id, so its role type doesn't matter. The text comes from the extract, which passed problems(); the
+    listing's own fields didn't (search_jobs.py only checks them before it prints them), so its two are checked here."""
+    if ad["closed"]:
+        return f"CLOSED  {job['id']} | {ad['title']} | {ad['company']} | {ad['closed_evidence'] or '-'}"
+    if ad["role_type"] == "Other" and not asked:
+        return f"OTHER   {job['id']} | {ad['title']} | {ad['company']}"
+    low, high = ad["hours_per_week"]["min"], ad["hours_per_week"]["max"]
+    hours = "-".join(f"{h:g}" for h in dict.fromkeys(h for h in (low, high) if h is not None))
+    listed = job.get("location")
+    place = ad["location"] or (f"{listed} (from the listing)" if listed and not text_problems({"location": listed})
+                               else "no location in the ad")
+    posted = job.get("posted") or ""
+    facts = [ad["role_type"], f"ad in {ad['language']}", f"German {ad['german_required']}",
+             f"{hours} h/week" if hours else "hours not stated", f"start {ad['start'] or 'not stated'}",
+             f"{ad['duration_months']:g} months" if ad["duration_months"] else "duration not stated",
+             f"{ad['years_experience']:g}+ years of experience" if ad["years_experience"] else "no years asked",
+             *(["enrolment required"] if ad["enrolment_required"] else []),
+             *(["Pflichtpraktikum only"] if ad["mandatory_internship_only"] else []),
+             *([f"{len(ad['injection_text'])} injection attempt(s)"] if ad["injection_text"] else [])]
+    lines = [f"JOB     {job['id']} | {ad['title']} | {ad['company']}",
+             f"  {ad['url']}",
+             f"  {place}, remote: {ad['remote']}, posted {posted if DATE.fullmatch(posted) else '?'}"
+             + (", location_check" if job.get("location_check") else ""),
+             "  " + ", ".join(facts)]
+    for level in ("critical", "high", "meaningful", "preferred"):
+        reqs = [r["requirement"] for r in ad["requirements"] if r["importance"] == level]
+        lines += [f"  {level}: {'; '.join(reqs)}"] if reqs else []
+    return "\n".join(lines + [f"  tasks: {'; '.join(ad['tasks'])}"])
+
+
+def cmd_show(a):
+    jobs = [j for j in load_candidates()["jobs"]
+            if (j["id"] in a.ids if a.ids else not j["seen"]) and has_extract(j["id"])]
+    for j in jobs:
+        print(shown(j, load(j["id"]), asked=bool(a.ids)))
+    print(f"{len(jobs)} job(s) with an extract")
+    return 0
 
 
 def cmd_attach(a):
@@ -694,6 +880,67 @@ def cmd_check(a):
     return 1 if bad or not files else 0
 
 
+def undamage(value):
+    """value with every string that was UTF-8 read as cp1252 ("Ã¼" for "ü") restored; other strings stay."""
+    if isinstance(value, str):
+        try:
+            return value.encode("cp1252").decode("utf-8")
+        except UnicodeError:  # real text: its umlauts aren't valid UTF-8 bytes
+            return value
+    if isinstance(value, list):
+        return [undamage(v) for v in value]
+    if isinstance(value, dict):
+        return {k: undamage(v) for k, v in value.items()}
+    return value
+
+
+def cmd_repair(a):
+    import appdirs
+    import atomic
+    import ledger
+    done = "WOULD REPAIR" if a.dry_run else "REPAIRED"
+    ads = [f for f in sorted(ads_dir().glob("*.json")) if f not in (tasks_file(), failed_sites_file())]
+    files = 0
+    for f in ads + [d / "ad.json" for _, d in appdirs.iter_folders() if (d / "ad.json").exists()]:
+        name = f.relative_to(ledger.ROOT).as_posix()
+        try:
+            old = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError as e:
+            print(f"SKIPPED {name}: can't be read as UTF-8 JSON ({type(e).__name__})")
+            continue
+        new = undamage(old)
+        if new == old:
+            continue
+        if problems(new):
+            print(f"SKIPPED {name}: not a valid extract ({problems(new)[0]})")
+            continue
+        files += 1
+        if not a.dry_run:
+            atomic.write_text(f, json.dumps(new, ensure_ascii=False, indent=1) + "\n")
+        print(f"{done} {name}: {new['title']} | {new['company']}")
+    rows, changed = ledger.load(), 0
+    by_key = {r["key"]: r for r in rows}
+    for r in rows:
+        new = {k: undamage(r[k]) for k in ("company", "title", "note")}
+        if all(r[k] == v for k, v in new.items()):
+            continue
+        key = ledger.make_key(new["company"], new["title"])
+        other = by_key.get(key, r)
+        if other is not r:
+            print(f"CLASH   two ledger rows for {key}; neither is changed:")
+            for x in (r, other):
+                print(f"        {x['first_seen']} {x['verdict']} {x['score']} | {x['company']} | {x['title']} | {x['url']}")
+            continue
+        changed += 1
+        r.update(new, key=key)
+        by_key[key] = r
+        print(f"{done} ledger row: {r['company']} | {r['title']}")
+    if changed and not a.dry_run:
+        ledger.save(rows)
+    print(f"{files} file(s) and {changed} ledger row(s) {'to repair' if a.dry_run else 'repaired'}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -704,7 +951,9 @@ def main():
     s.add_argument("reply")
     r = sub.add_parser("read")
     r.add_argument("ids", nargs="*")
-    r.add_argument("--model")
+    r.add_argument("--model", default=READ_MODEL)
+    sh = sub.add_parser("show")
+    sh.add_argument("ids", nargs="*")
     t = sub.add_parser("attach")
     t.add_argument("id")
     t.add_argument("folder")
@@ -713,10 +962,13 @@ def main():
     e.add_argument("url")
     c = sub.add_parser("check")
     c.add_argument("paths", nargs="+")
+    rep = sub.add_parser("repair")
+    rep.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    return {"pending": cmd_pending, "add": cmd_add, "save": cmd_save, "read": cmd_read, "attach": cmd_attach, "endpoint": cmd_endpoint,
-            "check": cmd_check}[a.cmd](a)
+    return {"pending": cmd_pending, "add": cmd_add, "save": cmd_save, "read": cmd_read, "show": cmd_show,
+            "attach": cmd_attach, "endpoint": cmd_endpoint,
+            "check": cmd_check, "repair": cmd_repair}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -49,7 +49,24 @@ A visual version of this guide is in [docs/setup-guide.html](docs/setup-guide.ht
 8. Connectors: if you connected Indeed or Gmail in Claude, the routine uses them. Browsing uses the obscura MCP; make sure it is configured in Claude Desktop, and on the first "Run now" choose "always allow" for each obscura tool (typing and form filling stay blocked).
 9. Recommended: set up daily email job alerts on StepStone, XING and LinkedIn. Alert emails are the most reliable way to get jobs from those sites, since they often block automated access.
 
-Updating: when the daily brief says an engine update is available, open your workspace in Claude Code and say
+## Schedulers that use git worktrees
+
+Leave **Worktree** off when your scheduler lets you. Some (T3 Code, for example) always start a run in a fresh git
+worktree of the workspace. Such a run must still work on the workspace itself, with the guard on:
+
+1. After the first such run, `python engine/tools/setup_check.py --init` in the workspace sees the worktree. It writes
+   `JOBHUNT_ROOT` (the workspace's full path) and the folder permission into `.claude/settings.json`.
+2. Commit `.claude/`. If the worktrees start from a remote branch, push it there: a worktree gets the committed
+   files only. The engine never pushes for you, and `setup_check.py` warns until both are done.
+3. Give the full path in the task's instructions: "Read <workspace>/engine/ROUTINE.md and follow it exactly."
+4. Open the workspace folder once in Claude Code and accept the trust question. Without it Claude Code ignores the
+   folder permission.
+
+If you move the workspace, correct the path in `.claude/settings.json` by hand; `setup_check.py` says so.
+
+## Updating
+
+When the daily brief says an engine update is available, open your workspace in Claude Code and say
 "update the engine" ([UPGRADING.md](UPGRADING.md)). Claude backs up your settings, keeps any edits made inside
 engine/, updates config.yaml, and builds documents with the old and the new engine to show you they still come
 out the same. Engines from before October 2026 need a one-time prompt; it's in UPGRADING.md. Never edit files in

@@ -5,7 +5,7 @@ import permissions
 import playbook
 from conftest import ENGINE
 
-DAILY, FRIDAY, TAILOR = set("ABEFG"), set("ABEFGHI"), set("BCD")
+DAILY, REVIEWS, TAILOR = set("ABEFG"), set("HI"), set("BCD")
 
 
 def test_all_sections_together_are_the_whole_file(capsys):
@@ -32,11 +32,12 @@ def test_no_letters_lists_the_headings(capsys):
 
 def test_the_routine_prints_every_section_it_points_to():
     routine = (ENGINE / "ROUTINE.md").read_text(encoding="utf-8")
-    assert "playbook.py A B F G` (Fridays: `A B F G H I`)" in routine
+    assert "`python engine/tools/playbook.py A B F G`" in routine
     assert "`python engine/tools/playbook.py E`" in routine     # E only when a job needs outreach (step 5)
-    cited = set(re.findall(r"playbook ([A-I])\b", routine))
-    assert cited <= FRIDAY and cited - {"H", "I"} <= DAILY      # H and I are the Friday steps only
-    assert set(playbook.sections(playbook.PLAYBOOK.read_text(encoding="utf-8"))[1]) >= FRIDAY | TAILOR
+    for letter in REVIEWS:                                      # H and I only when outcomes.py says a review is due
+        assert f"`python engine/tools/playbook.py {letter}`" in routine[routine.index("\n9. "):]
+    assert set(re.findall(r"playbook ([A-I])\b", routine)) <= DAILY | REVIEWS
+    assert set(playbook.sections(playbook.PLAYBOOK.read_text(encoding="utf-8"))[1]) >= DAILY | REVIEWS | TAILOR
 
 
 def test_the_tailor_prints_its_sections():

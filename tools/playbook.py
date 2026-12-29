@@ -1,7 +1,7 @@
 """Print chosen sections of career-ops-playbook.md, so a run reads only the parts it uses.
 
-The daily run needs A, B, E, F and G every weekday and H and I on Fridays; the tailor needs B, C and D. Reading the
-whole file put about 6k characters into every later call of the run for nothing
+The daily run needs A, B, F and G, E only for outreach, and H and I when outcomes.py says a review is due; the tailor
+needs B, C and D. Reading the whole file put about 6k characters into every later call of the run for nothing
 (docs/research/token-usage-2026-11-08.md). The playbook stays one file for people to read.
 
 Usage (from the workspace folder):

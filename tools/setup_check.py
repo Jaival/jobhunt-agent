@@ -159,6 +159,26 @@ def guard_starts(launcher):
                    "or say 'update the engine'")
 
 
+def worktree_checks(add):
+    """Sessions in git worktrees of the workspace: they get the committed .claude/, not the one on disk."""
+    trees = history.worktrees(ROOT)
+    if len(trees) < 2 or ROOT.resolve() not in trees:
+        return
+    if ROOT.resolve() != trees[0]:
+        add("workspace", "this folder is the workspace, not a git worktree of it", False,
+            f"what a run writes here never reaches {trees[0]}: use that folder (SETUP.md, \"Schedulers that use git "
+            "worktrees\")", warn=True)
+        return
+    files = [".claude/settings.json", ".claude/hooks", ".claude/agents"]
+    upstream = history.git(ROOT, "rev-parse", "--abbrev-ref", "@{upstream}")
+    base = upstream.stdout.strip() if upstream.returncode == 0 else "HEAD"
+    reached = (not history.git(ROOT, "status", "--porcelain", "--", *files).stdout.strip()
+               and history.git(ROOT, "diff", "--quiet", base, "--", *files).returncode == 0)
+    add("safety", ".claude/ reaches sessions in git worktrees", reached,
+        "a session in a git worktree uses the committed .claude/: commit it, and push it when the worktrees start "
+        "from the remote branch (until then such a run may have no guard)", warn=True)
+
+
 def checks():
     """Every check as {area, item, status, fix}. Status: ok, todo (blocks the routine) or warn."""
     out = []
@@ -199,6 +219,15 @@ def checks():
                 add("config.yaml", "profile is valid", True)
             except Exception as e:  # bad role type or a broken regex fragment
                 add("config.yaml", "profile is valid", False, str(e))
+        search = cfg.get("search") if isinstance(cfg.get("search"), dict) else {}
+        if search.get("web") or search.get("web_careers"):
+            sys.path.insert(0, str(ENGINE / "tools"))
+            from scope import obscura_path
+            try:
+                obscura_path(search)
+                add("config.yaml", "obscura browser (search.web)", True)
+            except ValueError as e:
+                add("config.yaml", "obscura browser (search.web)", False, str(e), warn=True)
         student = isinstance(prof, dict) and {"Werkstudent", "HiWi", "Internship"} & set(prof.get("role_types") or [])
         uni = cfg.get("university")
         listed = [uni] if isinstance(uni, str) else uni or []
@@ -287,6 +316,7 @@ def checks():
             "python engine/tools/setup_check.py --init", warn=True)
     except permissions.SettingsError as e:
         add("safety", "permission rules (.claude/settings.json)", False, str(e), warn=True)
+    worktree_checks(add)
     launcher = ROOT / ".claude" / "hooks" / "jobhunt_guard.py"
     if launcher.is_file():
         ok, fix = guard_starts(launcher)
@@ -330,6 +360,10 @@ def main():
     ap.add_argument("--quiet", action="store_true", help="print only the version, TODO and warn lines and the verdict")
     args = ap.parse_args()
 
+    if not (ROOT / "config.yaml").exists() and (ENGINE.parent / "config.yaml").exists():
+        sys.exit(f"NOT READY: JOBHUNT_ROOT is {ROOT}, but the workspace is {ENGINE.parent}. Was the folder moved? "
+                 "Correct JOBHUNT_ROOT and additionalDirectories in .claude/settings.json by hand and start a new "
+                 "session. Don't start the setup interview.")
     done = init() if args.init else []
     result = checks()
     todo = [c for c in result if c["status"] == "todo"]

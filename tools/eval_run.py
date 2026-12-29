@@ -12,7 +12,8 @@ Model runs cost money and are noisy, so they run on demand, not in CI; the gradi
 offline. Run this from an engine clone, not from a workspace.
 
 Usage (from the engine folder):
-    python tools/eval_run.py run [--model opus] [--label 0.3.0] [--only 01,07] [--jobs 4]
+    python tools/eval_run.py run [--model opus] [--reader-model haiku] [--label 0.3.0] [--only 01,07] [--jobs 4]
+        --model  the model for both stages; --reader-model  another one for the ad reader's stage
         --label  the version in the baseline's name (default: VERSION)
     python tools/eval_run.py compare tests/evals/baselines/v0.3.0.json tests/evals/baselines/v0.4.0.json [--tolerance 2]
         exits 1 when a metric agrees on more than --tolerance fewer ads than in the older baseline; also fails
@@ -193,25 +194,26 @@ def cmd_run(a):
 
     def one(ad):
         try:
-            ext, _, read_cost = extract.read_text(job_of(ad), ad["text"], a.model)
-            ext.update(id=ad["id"], url=ad["url"])
+            ext, reader, read_cost = extract.read_text(job_of(ad), ad["text"], a.reader_model or a.model)
             if extract.problems(ext):
                 raise ValueError("invalid extract: " + "; ".join(extract.problems(ext)[:3]))
             got, model, cost = ask(system, user_prompt(ad, ext), a.model)
             got = scored(got, score.ad_text(ext))
             cost += read_cost
         except (RuntimeError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError) as e:
-            return {"ad": ad["name"], "expected": ad["expected"], "error": str(e), "got": {}, "grades": {}}, None, 0
+            return {"ad": ad["name"], "expected": ad["expected"], "error": str(e), "got": {}, "grades": {}}, None, None, 0
         print(f"{ad['name']}: score {got['score']}, in scope {got['in_scope']}", flush=True)
         return ({"ad": ad["name"], "expected": ad["expected"], "got": got, "grades": grade(ad["expected"], got),
-                 "extract": ext}, model, cost)
+                 "extract": ext}, model, reader, cost)
 
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         done = list(pool.map(one, ads))
-    results = [r for r, _, _ in done]
-    models = sorted({m for _, m, _ in done if m})
-    run = {"version": a.label or version.version(), "engine": version.describe(), "model": ", ".join(models) or "unknown",
-           "date": f"{dt.date.today():%Y-%m-%d}", "cost_usd": sum(c for _, _, c in done),
+    results = [r for r, *_ in done]
+    models = ", ".join(sorted({m for _, m, _, _ in done if m})) or "unknown"
+    readers = ", ".join(sorted({m for _, _, m, _ in done if m})) or "unknown"
+    run = {"version": a.label or version.version(), "engine": version.describe(),
+           "model": models if readers == models else f"{models}, ads read by {readers}",
+           "date": f"{dt.date.today():%Y-%m-%d}", "cost_usd": sum(c for *_, c in done),
            "results": results, "summary": summarise(results)}
     BASELINES.mkdir(parents=True, exist_ok=True)
     stem = f"v{run['version']}"  # not Path.with_suffix: "v0.3.0" would become "v0.3.json"
@@ -258,6 +260,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--model")
+    r.add_argument("--reader-model", help="model for reading the ads (default: --model)")
     r.add_argument("--label")
     r.add_argument("--only", help="comma-separated ad numbers, e.g. 01,07")
     r.add_argument("--jobs", type=int, default=4, help="ads judged in parallel (default 4)")
