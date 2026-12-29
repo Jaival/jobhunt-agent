@@ -12,6 +12,8 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29: cheaper runs, fewer lost jobs
+
 ### Behaviour changes
 - The daily run has no limit on drafts: a weekday run tailors every job with a score of 70 or more and no hard
   mismatch. Before, it tailored up to 6 per run, and 3 while more than 10 drafts waited to be sent. To set a limit
@@ -669,7 +671,8 @@ Config version 1.
 
 - IT job titles only (search_jobs.py), one fixed two-column table CV, Word on Windows for PDFs.
 
-[Unreleased]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.1...next
+[Unreleased]: https://github.com/Jaival/jobhunt-agent/compare/v2.1.0...next
+[2.1.0]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Jaival/jobhunt-agent/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/Jaival/jobhunt-agent/compare/v1.0.0...v1.1.0
