@@ -62,7 +62,8 @@ the schema and the ad files by their full path under that one (`<path>/engine/..
 - You have no mail tools: mail goes to the mail reader. Never try a Gmail tool.
 
 ## What you return
-Exactly one JSON object and nothing else (no prose, no code fence):
+Exactly one JSON object with only these five keys and nothing else (no prose, no code fence, no extra keys
+like `note` or `summary`):
 
 {"extracts": [<one object per ad read, as the schema>],
  "leads": [{"source": "Indeed", "title": "...", "company": "...", "location": "...", "url": "https://..."}],

@@ -103,3 +103,4 @@ effect, not the function.
 | `v2.0.0` | `4b031de` | 2026-11-24 | Keywords & leaner runs (PR #139) |
 | `v2.0.1` | `c247f8e` | 2026-12-04 | Upgrade guide for v2.0.0 (PR #142), hotfix |
 | `v2.1.0` | `e455efb` | 2026-12-29 | Cheaper runs, fewer lost jobs (PR #164) |
+| `v2.1.1` | `6f372b8` | 2026-12-30 | Reader security hardening and mail-reader fix (PR #166), hotfix |

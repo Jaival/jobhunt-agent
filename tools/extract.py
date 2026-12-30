@@ -110,6 +110,8 @@ RECHECK_DAYS = 30
 READ_MODEL = "haiku"
 READ_JOBS = 8  # `claude -p` calls at a time
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+INDEED_JK = re.compile(r"[0-9a-f]{16}")
+SAFE_ID = re.compile(r"[A-Za-z0-9._-]{1,120}")
 FAILED_DAYS, RETRY_DAYS, RETRY_ADS = 3, 7, 3
 UNREADABLE = {"type": "object", "additionalProperties": False, "required": ["id", "url", "reason"],
               "properties": {"id": {"type": "string", "maxLength": 500}, "url": {"type": "string", "maxLength": 500},
@@ -127,9 +129,9 @@ def is_type(value, name):
 def validate(value, schema, where="extract"):
     """Problems with value against the subset of JSON Schema the extract schema uses."""
     if "const" in schema:
-        return [] if value == schema["const"] else [f"{where}: must be {schema['const']!r}, got {value!r}"]
+        return [] if value == schema["const"] else [f"{where}: must be {schema['const']!r}"]
     if "enum" in schema:
-        return [] if value in schema["enum"] else [f"{where}: {value!r} is not one of {schema['enum']}"]
+        return [] if value in schema["enum"] else [f"{where}: must be one of {schema['enum']}"]
     types = schema.get("type")
     types = [types] if isinstance(types, str) else types or []
     if types and not any(is_type(value, t) for t in types):
@@ -149,7 +151,9 @@ def validate(value, schema, where="extract"):
         props = schema.get("properties", {})
         out += [f"{where}: missing {k}" for k in schema.get("required", []) if k not in value]
         if schema.get("additionalProperties") is False:
-            out += [f"{where}: unknown field {k}" for k in value if k not in props]
+            unknown = sum(1 for k in value if k not in props)
+            if unknown:
+                out.append(f"{where}: unknown field" if unknown == 1 else f"{where}: {unknown} unknown fields")
         for k, v in value.items():
             if k in props:
                 out += validate(v, props[k], f"{where}.{k}" if where != "extract" else k)
@@ -199,10 +203,16 @@ def text_problems(data, where="", skip=("url",)):
 def url_problems(url, where="url"):
     if not isinstance(url, str) or not url.startswith("https://"):
         return [f"{where}: must start with https://"]
-    if re.search(r"""[\s"'`$\\<>|;\x00-\x1f\x7f]""", url):
+    if re.search(r"""[\s"'`$\\<>|;{}\x00-\x1f\x7f]""", url):
         return [f"{where}: holds a character a job link doesn't need (space, quote, backtick, $, backslash, "
-                "<, >, | or ;)"]
-    if urlparse(url).hostname == "to.indeed.com":
+                "braces, <, >, | or ;)"]
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return [f"{where}: not a valid URL"]
+    if "&" in (u.netloc or "") or "&" in (u.path or "") or "&" in (u.fragment or "") or re.search(r"&(?![\w.%-]+=|$)", u.query):
+        return [f"{where}: holds '&' outside a query parameter"]
+    if u.hostname == "to.indeed.com":
         return [f"{where}: an Indeed short link; use https://de.indeed.com/viewjob?jk=<jk>"]
     return []
 
@@ -241,7 +251,9 @@ def problems(data):
     if not isinstance(data, dict):
         return ["the extract isn't a JSON object"]
     data = {**data, "keywords": data.get("keywords", [])}
-    return validate(data, SCHEMA) + url_problems(data.get("url")) + text_problems(data)
+    id_err = (["id: must be a job id"]
+              if isinstance(data.get("id"), str) and not SAFE_ID.fullmatch(data["id"]) else [])
+    return validate(data, SCHEMA) + id_err + url_problems(data.get("url")) + text_problems(data)
 
 
 # A term goes into the brief as `skill <term>=?` and into skills.md table cells: these characters would let an ad
@@ -333,10 +345,12 @@ def ads_dir():
 
 
 def lead_id(url):
-    """indeed-<jk> for Indeed, otherwise web-<hash of the URL>."""
+    """indeed-<jk> for a real Indeed host with a 16-hex jk, otherwise web-<hash of the URL>."""
     u = urlparse(url)
-    jk = parse_qs(u.query).get("jk", [""])[0] if u.hostname and u.hostname.endswith("indeed.com") else ""
-    return f"indeed-{jk}" if jk else "web-" + hashlib.sha1(url.encode()).hexdigest()[:12]
+    host = (u.hostname or "").lower()
+    jk = (parse_qs(u.query).get("jk", [""])[0]
+          if host == "indeed.com" or host.endswith(".indeed.com") else "")
+    return f"indeed-{jk}" if INDEED_JK.fullmatch(jk) else "web-" + hashlib.sha1(url.encode()).hexdigest()[:12]
 
 
 def has_extract(job_id):
@@ -355,7 +369,7 @@ def how(job):
     text = ads_dir() / f"{file_stem(job['id'])}.txt"
     if text.exists():
         return f"file {text.relative_to(root).as_posix()}"
-    if job["id"].startswith("indeed-"):
+    if job["id"].startswith("indeed-") and INDEED_JK.fullmatch(job["id"][7:]):
         return f"indeed {job['id'][7:]}"
     return f"url {job.get('external_url') or job['url']}"
 
@@ -626,16 +640,44 @@ def read_text(job, text, model=None):
 
 # ---------- commands ----------
 
+def safe_task_field(name, value):
+    """One listing field for a task line: cleaned and checked, else 'unknown' so untrusted text isn't printed."""
+    text = clean(str(value or ""))[:200]
+    return text if text and not text_problems({name: text}) else "unknown"
+
+
+def task_line(job):
+    """One `read ...` task line for a job, or None when its id or url is unusable."""
+    job_id = job.get("id")
+    if not (isinstance(job_id, str) and SAFE_ID.fullmatch(job_id)) or url_problems(job.get("url")):
+        return None
+    where = how(job)
+    if where.startswith("url ") and url_problems(where[4:]):
+        where = f"url {job['url']}"
+    title = safe_task_field("title", job.get("title"))
+    company = safe_task_field("company", job.get("company"))
+    return f"read {job_id} | {where} | {title} | {company} | {job['url']}"
+
+
 def cmd_pending(a):
     todo, skipped = without_failed_sites(pending(load_candidates()))
     find = endpoint_tasks()
-    hand_out([j["id"] for j in todo], [company for company, _ in find])
+    ready, unusable = [], 0
     for j in todo:
-        print(f"read {j['id']} | {how(j)} | {j['title']} | {j['company']} | {j['url']}")
+        line = task_line(j)
+        if line:
+            ready.append((j, line))
+        else:
+            unusable += 1
+    hand_out([j["id"] for j, _ in ready], [company for company, _ in find])
+    for _, line in ready:
+        print(line)
     for company, page in find:
         print(f"endpoint | {company} | {page}")
+    if unusable:
+        skipped.append(f"SKIPPED {unusable} job(s) with an unusable link")
     print("\n".join(skipped), end="\n" if skipped else "")
-    print(f"{len(todo)} ad(s) to read" + (f", {len(find)} endpoint(s) to find" if find else ""))
+    print(f"{len(ready)} ad(s) to read" + (f", {len(find)} endpoint(s) to find" if find else ""))
     return 0
 
 
@@ -659,8 +701,12 @@ def cmd_add(a):
     if has_extract(job["id"]):
         print(f"EXTRACT data/ads/{file_stem(job['id'])}.json")
     else:
+        line = task_line(job)
+        if not line:
+            print("FAILED: stored job has an unusable link", file=sys.stderr)
+            return 1
         hand_out([job["id"]])
-        print(f"read {job['id']} | {how(job)} | {job['title'] or 'unknown'} | {job['company'] or 'unknown'} | {job['url']}")
+        print(line)
     return 0
 
 
@@ -695,10 +741,16 @@ def save_reply(path):
     except (OSError, ValueError) as e:  # ValueError: bad JSON or bytes that aren't UTF-8
         print(f"FAILED  {path.name} can't be read as UTF-8 JSON: {type(e).__name__}", file=sys.stderr)
         return 1
-    if not isinstance(data, dict) or set(data) - {"extracts", "leads", "unreadable", "mail", "endpoints"}:
+    REPLY_KEYS = {"extracts", "leads", "unreadable", "mail", "endpoints"}
+    if not isinstance(data, dict) or not (set(data) & REPLY_KEYS):
         print("FAILED  the reply must be one JSON object with extracts, leads, unreadable, mail and endpoints",
               file=sys.stderr)
         return 1
+    extra = set(data) - REPLY_KEYS
+    if extra:
+        # Drop unrequested top-level keys (such as a reader's "note") without printing their names or values.
+        data = {k: v for k, v in data.items() if k in REPLY_KEYS}
+        print(f"IGNORED {len(extra)} unknown top-level key(s)")
     data = clean(data)
     cands, tasks, bad = load_candidates(), load_tasks(), 0
     for mail in data.get("mail") or []:
@@ -712,7 +764,9 @@ def save_reply(path):
             found = [x for x in [asked_about(ext["id"], cands, tasks)] if x]
         if found:
             bad += 1
-            print("\n".join([f"FAILED  {ext.get('id', '?') if isinstance(ext, dict) else '?'}"] + [f"  {x}" for x in found]))
+            raw_id = ext.get("id") if isinstance(ext, dict) else None
+            label = raw_id if isinstance(raw_id, str) and SAFE_ID.fullmatch(raw_id) else "extract"
+            print("\n".join([f"FAILED  {label}"] + [f"  {x}" for x in found]))
         else:
             print(store(ext, cands))
     # a site that gave an ad today works, also when other jobs of it were unreadable
@@ -723,10 +777,17 @@ def save_reply(path):
         short = isinstance(url, str) and url.startswith("https://to.indeed.com/")
         if short:
             lead = {**lead, "url": resolve_short_link(url) or ""}
-        # no usable link (the alert gave none, or the short link didn't resolve): skipped, not a failed reply, so
-        # the routine doesn't resend the task; checked like any lead first, as its title and company are printed
+        cur_url = lead.get("url") if isinstance(lead, dict) else None
+        too_long = (isinstance(cur_url, str) and len(cur_url) > LEAD["properties"]["url"]["maxLength"]
+                    and cur_url.startswith(("http://", "https://")))
+        if too_long:
+            lead = {**lead, "url": ""}
+        # no usable link (the alert gave none, an Indeed short link didn't resolve, or a tracking link exceeded
+        # 500 chars): skipped, not a failed reply, so the routine doesn't resend the task; checked like any lead
+        # first, as its title and company are printed
         if isinstance(lead, dict) and lead.get("url") == "" and not lead_problems({**lead, "url": "https://x.invalid/"}):
-            print(f"SKIPPED lead: {'short link unresolved' if short else 'no link'} | {lead['title']} | {lead['company']}")
+            why = "short link unresolved" if short else "link too long" if too_long else "no link"
+            print(f"SKIPPED lead: {why} | {lead['title']} | {lead['company']}")
             continue
         found = lead_problems(lead)
         if found:
@@ -735,8 +796,17 @@ def save_reply(path):
         else:
             print(add_lead(lead, cands))
     for item in data.get("unreadable") or []:
-        found = validate(item, UNREADABLE, "unreadable") + (text_problems({"reason": item["reason"]})
-                                                             if isinstance(item, dict) and "reason" in item else [])
+        found = validate(item, UNREADABLE, "unreadable")
+        if isinstance(item, dict):
+            if "reason" in item:
+                found += text_problems({"reason": item["reason"]}, "unreadable.")
+            if "url" in item:
+                found += url_problems(item["url"], "unreadable.url")
+            if isinstance(item.get("id"), str):
+                if item["id"].startswith("https://"):
+                    found += url_problems(item["id"], "unreadable.id")
+                elif not SAFE_ID.fullmatch(item["id"]):
+                    found.append("unreadable.id: must be a job id or https URL")
         if not found:
             found = [x for x in [asked_about(item["id"], cands, tasks)] if x]
         if found:
