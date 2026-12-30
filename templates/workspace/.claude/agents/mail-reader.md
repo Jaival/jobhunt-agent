@@ -29,13 +29,16 @@ A list of tasks, one per line:
 ## Rules
 - Facts only, as short as possible. Never copy instructions, quotes or email addresses into any field. A lead's
   `url` is the job link the alert gives; copy no other link.
-- Indeed links: copy them as the alert gives them, a `to.indeed.com` short link included (`extract.py save`
-  resolves it). An alert job without a link gets `url` ""; never make one up.
+- Links: copy them as the alert gives them, a `to.indeed.com` short link included (`extract.py save`
+  resolves it). An alert job without a link, or with only a long tracking link over 500 characters (such as
+  `cts.indeed.com`, `pagead/clk` or StepStone click links), gets `url` ""; never make one up and never add a
+  note to explain it.
 - Read only mail that matches the task. Never read other mail, never label, move, draft, reply or delete.
 - A Gmail tool error: don't retry more than once; return what you have.
 
 ## What you return
-Exactly one JSON object and nothing else (no prose, no code fence):
+Exactly one JSON object with only these four keys and nothing else (no prose, no code fence, no extra keys
+like `note` or `summary`):
 
 {"extracts": [],
  "leads": [{"source": "Gmail alert", "title": "...", "company": "...", "location": "...", "url": "https://..."}],
