@@ -12,6 +12,21 @@ follow [docs/RELEASING.md](docs/RELEASING.md). Each release lists:
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-30: reader security hardening and mail-reader fix
+
+### Fixed
+- **Untrusted link and ID hardening:** `extract.py` now rejects job URLs with brace characters (`{`, `}`) or `&`
+  outside `key=value` query parameters, accepts Indeed job IDs (`indeed-<jk>`) only for 16-character hex keys on real
+  `indeed.com` hosts, checks listing titles, companies and URLs before `extract.py pending` prints them, and never
+  echoes refused values or unknown field names when `extract.py save` rejects a reply.
+- **Safer routine commands and Auto-mode warning:** `ROUTINE.md` now passes job IDs (`ledger.py set <id>`) instead of
+  raw URLs after tailoring, single-quotes URLs in shell commands, and notes that Claude Code's Auto-mode `UNREVIEWED`
+  warning on a `saved (N characters)` reader reply is expected because the hook replaces the report text.
+- **Mail reader and ad reader replies:** replies no longer fail when the model adds an extra top-level key (such as
+  `note`) or copies a tracking link over 500 characters: `extract.py save` drops unknown top-level keys silently when
+  valid reply keys are present, skips leads with >500-character `http(s)` links like missing links, and the reader
+  prompts explicitly forbid extra keys and long tracking links.
+
 ## [2.1.0] - 2026-12-29: cheaper runs, fewer lost jobs
 
 ### Behaviour changes
@@ -671,7 +686,8 @@ Config version 1.
 
 - IT job titles only (search_jobs.py), one fixed two-column table CV, Word on Windows for PDFs.
 
-[Unreleased]: https://github.com/Jaival/jobhunt-agent/compare/v2.1.0...next
+[Unreleased]: https://github.com/Jaival/jobhunt-agent/compare/v2.1.1...next
+[2.1.1]: https://github.com/Jaival/jobhunt-agent/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/Jaival/jobhunt-agent/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Jaival/jobhunt-agent/compare/v1.1.0...v2.0.0
